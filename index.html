@@ -1,0 +1,1450 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title id="doc-title">eCheck · Architecture Case Study</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+
+/* ═══════════════════════════════════════════
+   DESIGN TOKENS — Premium Editorial Palette
+   ─────────────────────────────────────────── */
+:root {
+  --ink:          #2B2727;
+  --surface:      #FFFFFF;
+  --canvas:       #FAF7F5;
+  --muted:        #756969;
+  --accent:       #C9B8B8;
+  --accent-soft:  #F7E0E0;
+  --accent-deep:  #9D8E8E;
+  --risk:         #B85C5C;
+  --signature:    #514545;
+
+  --font-sans:  'Noto Sans TC', system-ui, sans-serif;
+  --font-mono:  'JetBrains Mono', 'Courier New', monospace;
+
+  --text-xs:   11px;
+  --text-sm:   12px;
+  --text-base: 14px;
+  --text-md:   16px;
+  --text-lg:   20px;
+  --text-xl:   28px;
+  --text-2xl:  40px;
+
+  --sp-1:  4px;   --sp-2:  8px;   --sp-3:  12px;  --sp-4:  16px;
+  --sp-5:  20px;  --sp-6:  24px;  --sp-8:  32px;  --sp-10: 40px;
+  --sp-12: 48px;  --sp-16: 64px;  --sp-20: 80px;
+
+  --r-sm: 4px; --r-md: 8px; --r-lg: 12px; --r-xl: 16px;
+
+  --shadow-sm: 0 1px 3px rgba(43,39,39,.05), 0 1px 2px rgba(43,39,39,.03);
+  --shadow-md: 0 4px 16px rgba(43,39,39,.07), 0 2px 6px rgba(43,39,39,.04);
+
+  --sidebar-w:   200px;
+  --content-max: 760px;
+}
+
+/* ═══════════════════════════════════════════
+   BASE RESET
+   ─────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html { scroll-behavior: smooth; }
+body {
+  font-family: var(--font-sans);
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: var(--text-base);
+  line-height: 1.7;
+  -webkit-font-smoothing: antialiased;
+}
+::selection { background: var(--accent-soft); color: var(--signature); }
+
+/* ═══════════════════════════════════════════
+   TYPOGRAPHY
+   ─────────────────────────────────────────── */
+h1 { font-size: var(--text-2xl); font-weight: 900; letter-spacing: -.8px; line-height: 1.12; }
+h2 { font-size: var(--text-xl); font-weight: 800; letter-spacing: -.4px; line-height: 1.2; }
+h3 { font-size: var(--text-md); font-weight: 700; letter-spacing: -.1px; }
+h4 { font-size: var(--text-base); font-weight: 700; }
+p  { font-size: var(--text-base); color: var(--ink); line-height: 1.75; }
+a  { color: inherit; text-decoration: none; }
+
+.text-muted { color: var(--muted); }
+.text-mono  { font-family: var(--font-mono); font-size: var(--text-sm); }
+.eyebrow {
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--accent-deep);
+  display: flex; align-items: center; gap: var(--sp-2);
+}
+.eyebrow::before {
+  content: ''; display: block; width: 20px; height: 1px;
+  background: var(--accent-deep);
+}
+
+/* ═══════════════════════════════════════════
+   LAYOUT — Two Column
+   ─────────────────────────────────────────── */
+.layout {
+  display: grid;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+/* ── Sidebar ── */
+.sidebar {
+  position: sticky; top: 0;
+  align-self: start;
+  height: 100vh;
+  padding: var(--sp-8) var(--sp-6);
+  border-right: 1px solid var(--accent);
+  display: flex; flex-direction: column;
+  gap: var(--sp-8);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.side-brand {
+  display: flex; align-items: center; gap: var(--sp-2);
+  font-weight: 900; font-size: 16px; letter-spacing: -.3px;
+  color: var(--signature);
+}
+.side-brand-logo { width: 26px; height: 26px; flex-shrink: 0; }
+.side-brand-sub {
+  display: block;
+  font-family: var(--font-mono); font-size: 10px;
+  color: var(--muted); letter-spacing: 1px; margin-top: 2px;
+  text-transform: uppercase;
+}
+
+.toc { display: flex; flex-direction: column; gap: var(--sp-5); }
+.toc-group { display: flex; flex-direction: column; gap: var(--sp-1); }
+.toc-group-label {
+  font-family: var(--font-mono); font-size: 10px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 1px;
+  color: var(--accent-deep); margin-bottom: var(--sp-1);
+}
+.toc-link {
+  font-size: var(--text-sm); color: var(--muted);
+  padding: 3px 0 3px 12px;
+  border-left: 2px solid transparent;
+  transition: color .15s, border-color .15s;
+  line-height: 1.4;
+}
+.toc-link:hover { color: var(--ink); }
+.toc-link.is-active {
+  color: var(--signature); font-weight: 500;
+  border-left-color: var(--signature);
+}
+
+/* ── Main ── */
+.main {
+  padding: var(--sp-16) var(--sp-6) var(--sp-20);
+  min-width: 0;
+}
+.main-inner { max-width: 980px; margin: 0 auto; }
+/* 正文文字維持可讀行寬，圖表／表格則使用加寬後的整欄 */
+.section-head, .section-lead, .prose { max-width: 44rem; }
+
+/* ── Section ── */
+.section {
+  padding: var(--sp-16) 0;
+  border-bottom: 1px solid rgba(201,184,184,.4);
+  scroll-margin-top: var(--sp-8);
+}
+.section:last-of-type { border-bottom: none; }
+.section-head { margin-bottom: var(--sp-8); }
+.section-head .eyebrow { margin-bottom: var(--sp-4); }
+.section-head h2 { margin-bottom: var(--sp-4); }
+.section-lead {
+  font-size: var(--text-md); color: var(--muted);
+  line-height: 1.8; max-width: 62ch; font-weight: 300;
+}
+
+/* ── Hero (Act 01 opener) ── */
+.hero {
+  padding: var(--sp-20) 0 var(--sp-16);
+  border-bottom: 1px solid rgba(201,184,184,.4);
+}
+.hero .eyebrow { margin-bottom: var(--sp-5); }
+.hero h1 { margin-bottom: var(--sp-6); max-width: 16ch; }
+.hero-lead {
+  font-size: var(--text-lg); font-weight: 300; color: var(--muted);
+  line-height: 1.7; max-width: 54ch; margin-bottom: var(--sp-8);
+}
+.hero-meta { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.hero-tag {
+  font-family: var(--font-mono); font-size: var(--text-xs);
+  padding: 4px 12px; border: 1px solid var(--accent);
+  border-radius: 999px; color: var(--accent-deep);
+}
+
+/* ── Footer ── */
+.footer {
+  padding: var(--sp-12) 0 var(--sp-8);
+  display: flex; justify-content: space-between; align-items: center;
+  flex-wrap: wrap; gap: var(--sp-4);
+}
+.footer-copy { font-size: var(--text-xs); color: var(--muted); font-family: var(--font-mono); }
+.footer-tags { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+.footer-tag {
+  font-size: var(--text-xs); padding: 3px 10px;
+  border: 1px solid var(--accent); border-radius: 999px; color: var(--muted);
+}
+
+/* ═══════════════════════════════════════════
+   BODY BLOCKS — 通用內容區塊（各 Section 共用）
+   ─────────────────────────────────────────── */
+.section-body > :first-child { margin-top: 0; }
+
+/* prose */
+.prose { margin-top: var(--sp-8); }
+.prose p { margin-bottom: var(--sp-4); }
+.prose p:last-child { margin-bottom: 0; }
+.prose strong { color: var(--signature); font-weight: 700; }
+
+/* contrast — Before / After 對照 */
+.contrast {
+  display: grid; grid-template-columns: 1fr 1fr;
+  gap: var(--sp-4); margin-top: var(--sp-8);
+}
+.contrast-col {
+  border: 1px solid var(--accent); border-radius: var(--r-lg);
+  padding: var(--sp-6); background: var(--surface);
+}
+.contrast-col.is-after {
+  border-color: var(--accent-deep); box-shadow: var(--shadow-sm);
+}
+.contrast-label {
+  font-family: var(--font-mono); font-size: var(--text-xs);
+  text-transform: uppercase; letter-spacing: 1px;
+  color: var(--muted); margin-bottom: var(--sp-4);
+}
+.contrast-col.is-after .contrast-label { color: var(--signature); }
+.contrast-item {
+  display: flex; gap: var(--sp-3); padding: var(--sp-3) 0;
+  font-size: var(--text-sm); color: var(--ink); line-height: 1.6;
+  border-top: 1px solid rgba(201,184,184,.4);
+}
+.contrast-item:first-of-type { border-top: none; }
+.contrast-item::before {
+  content: ''; flex-shrink: 0; width: 6px; height: 6px;
+  margin-top: 8px; border-radius: 50%; background: var(--accent);
+}
+.contrast-col.is-after .contrast-item::before { background: var(--accent-deep); }
+
+/* cards — 編號卡片（限制／決策／要點通用） */
+.cards { display: grid; gap: var(--sp-4); margin-top: var(--sp-8); }
+.cards.cols-2 { grid-template-columns: repeat(2, 1fr); }
+.cards.cols-3 { grid-template-columns: repeat(3, 1fr); }
+.card {
+  border: 1px solid var(--accent); border-radius: var(--r-lg);
+  padding: var(--sp-6); background: var(--surface);
+  border-left: 3px solid var(--accent-deep);
+}
+.card-no {
+  font-family: var(--font-mono); font-size: var(--text-xs);
+  color: var(--accent-deep); font-weight: 600;
+  letter-spacing: 1px; margin-bottom: var(--sp-3);
+}
+.card-title { font-size: var(--text-base); font-weight: 700; color: var(--ink); margin-bottom: var(--sp-2); }
+.card-text { font-size: var(--text-sm); color: var(--muted); line-height: 1.65; }
+.card-text strong { color: var(--signature); font-weight: 600; }
+.card-text .risk { color: var(--risk); font-weight: 600; }
+.card-text code { font-family: var(--font-mono); font-size: 11px; color: var(--signature); }
+
+/* code — 等寬程式碼區塊 */
+.codeblock {
+  margin-top: var(--sp-8);
+  border: 1px solid var(--accent); border-radius: var(--r-lg);
+  overflow: hidden; background: var(--ink);
+}
+.codeblock-cap {
+  font-family: var(--font-mono); font-size: var(--text-xs);
+  color: var(--muted); background: var(--canvas);
+  padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--accent);
+  text-transform: uppercase; letter-spacing: 1px;
+}
+.codeblock pre { margin: 0; padding: var(--sp-4) var(--sp-5); overflow-x: auto; }
+.codeblock code { font-family: var(--font-mono); font-size: 12.5px; line-height: 1.75; color: #EDE4E1; white-space: pre; }
+.codeblock .c { color: var(--accent-deep); }
+.codeblock .k { color: var(--accent); }
+
+/* pull — 重點引言 */
+.pull {
+  margin-top: var(--sp-8); padding: var(--sp-6) var(--sp-8);
+  border-left: 3px solid var(--signature);
+  background: var(--accent-soft);
+  border-radius: 0 var(--r-lg) var(--r-lg) 0;
+  font-size: var(--text-md); color: var(--signature);
+  font-weight: 500; line-height: 1.7;
+}
+
+/* diagram — 架構圖 SVG 容器（向左右留白處外擴，完整呈現、無捲軸） */
+.diagram {
+  margin: var(--sp-8) calc(-1 * var(--sp-5)) 0;
+  border: 1px solid var(--accent); border-radius: var(--r-lg);
+  background: var(--surface); padding: var(--sp-5); overflow: hidden;
+}
+.diagram svg { display: block; width: 100%; height: auto; }
+.diagram-legend {
+  display: flex; flex-wrap: wrap; gap: var(--sp-4);
+  margin-top: var(--sp-3); padding: 0 var(--sp-2);
+  font-size: var(--text-xs); color: var(--muted);
+}
+.diagram-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.lg-key::before  { content: ''; width: 15px; height: 10px; border: 2px solid var(--signature); border-radius: 2px; display: inline-block; }
+.lg-ext::before  { content: ''; width: 15px; height: 10px; border: 1px solid var(--risk); border-radius: 2px; display: inline-block; }
+.lg-risk::before { content: ''; width: 15px; height: 10px; background: var(--accent-soft); border: 1px solid var(--risk); border-radius: 2px; display: inline-block; }
+.lg-dash::before { content: ''; width: 18px; border-top: 2px dashed var(--accent-deep); display: inline-block; }
+.lg-person::before { content: ''; width: 15px; height: 10px; border: 1.5px solid var(--accent); border-radius: 2px; display: inline-block; }
+.lg-sys::before    { content: ''; width: 15px; height: 10px; border: 1.5px solid var(--accent-deep); border-radius: 2px; display: inline-block; }
+.lg-solid::before  { content: ''; width: 18px; border-top: 2px solid var(--accent-deep); display: inline-block; }
+
+/* table — 元件清單 / 規格表 */
+.tbl-wrap {
+  margin: var(--sp-8) calc(-1 * var(--sp-5)) 0; overflow-x: auto;
+  border: 1px solid var(--accent); border-radius: var(--r-lg);
+}
+.spec-table { border-collapse: collapse; width: 100%; min-width: 760px; font-size: var(--text-sm); }
+.spec-table caption {
+  text-align: left; font-family: var(--font-mono); font-size: var(--text-xs);
+  color: var(--muted); padding: var(--sp-3) var(--sp-4);
+  text-transform: uppercase; letter-spacing: 1px;
+}
+.spec-table th {
+  text-align: left; background: var(--canvas); color: var(--signature);
+  font-weight: 700; font-size: var(--text-xs);
+  padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--accent); white-space: nowrap;
+}
+.spec-table td {
+  padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid rgba(201,184,184,.4);
+  color: var(--ink); vertical-align: top; line-height: 1.5;
+}
+.spec-table tr:last-child td { border-bottom: none; }
+.spec-table td:first-child { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--signature); font-weight: 600; white-space: nowrap; }
+.spec-table strong { color: var(--signature); font-weight: 600; }
+.spec-table .risk { color: var(--risk); font-weight: 600; }
+.lg-pk::before { content: 'PK'; font-family: var(--font-mono); font-size: 8px; font-weight: 700; color: #fff; background: var(--signature); border-radius: 6px; padding: 1px 4px; display: inline-block; }
+.lg-fk::before { content: 'FK'; font-family: var(--font-mono); font-size: 8px; font-weight: 700; color: var(--accent-deep); border: 1px solid var(--accent-deep); border-radius: 6px; padding: 0 3px; display: inline-block; }
+
+/* catalog — 元件目錄卡片（含風險等級 + meta） */
+.catalog { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--sp-4); margin-top: var(--sp-8); }
+.cat-card {
+  border: 1px solid var(--accent); border-radius: var(--r-lg);
+  background: var(--surface); padding: var(--sp-5);
+  border-top: 3px solid var(--accent-deep);
+}
+.cat-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-2); }
+.cat-no { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--accent-deep); font-weight: 600; }
+.cat-risk { font-size: 10px; font-weight: 700; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+.cat-risk.low  { background: var(--canvas); color: var(--muted); border: 1px solid var(--accent); }
+.cat-risk.med  { background: #EFE7E4; color: var(--accent-deep); border: 1px solid var(--accent-deep); }
+.cat-risk.high { background: var(--accent-soft); color: var(--risk); border: 1px solid var(--risk); }
+.cat-name { font-size: var(--text-md); font-weight: 700; color: var(--ink); margin-bottom: var(--sp-2); }
+.cat-role { font-size: var(--text-sm); color: var(--muted); line-height: 1.55; margin-bottom: var(--sp-4); }
+.cat-meta { border-top: 1px solid rgba(201,184,184,.4); padding-top: var(--sp-3); display: grid; gap: 7px; }
+.cat-row { display: grid; grid-template-columns: 56px 1fr; gap: var(--sp-3); font-size: var(--text-xs); line-height: 1.5; }
+.cat-key { font-family: var(--font-mono); color: var(--accent-deep); font-size: 10px; letter-spacing: .5px; }
+.cat-val { color: var(--ink); }
+.cat-val code { font-family: var(--font-mono); font-size: 10.5px; color: var(--signature); }
+.cat-val .risk { color: var(--risk); font-weight: 600; }
+
+/* flow — 資料流步驟序列 */
+.flowset { display: grid; gap: var(--sp-5); margin-top: var(--sp-8); }
+.flow { border: 1px solid var(--accent); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; }
+.flow-head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); background: var(--canvas); border-bottom: 1px solid var(--accent); }
+.flow-name { font-size: var(--text-base); font-weight: 700; color: var(--signature); }
+.flow-tag { font-family: var(--font-mono); font-size: 10px; color: var(--accent-deep); border: 1px solid var(--accent); border-radius: 999px; padding: 2px 9px; margin-left: auto; white-space: nowrap; }
+.flow-steps { padding: var(--sp-3) var(--sp-5) var(--sp-4); }
+.flow-step { display: grid; grid-template-columns: 24px 132px 1fr; gap: var(--sp-3); padding: var(--sp-3) 0; align-items: start; border-top: 1px solid rgba(201,184,184,.35); }
+.flow-step:first-child { border-top: none; }
+.flow-n { width: 22px; height: 22px; border-radius: 50%; background: var(--signature); color: #fff; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; font-family: var(--font-mono); }
+.flow-actor { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--accent-deep); font-weight: 600; padding-top: 3px; line-height: 1.4; }
+.flow-act { font-size: var(--text-sm); color: var(--ink); line-height: 1.55; padding-top: 2px; }
+.flow-act strong { color: var(--signature); font-weight: 600; }
+.flow-act code { font-family: var(--font-mono); font-size: 11px; color: var(--signature); }
+.flow-act .risk { color: var(--risk); font-weight: 600; }
+
+/* ═══════════════════════════════════════════
+   RWD
+   ─────────────────────────────────────────── */
+@media (max-width: 1024px) {
+  .main { padding: var(--sp-12) var(--sp-8) var(--sp-16); }
+}
+@media (max-width: 860px) {
+  .layout { grid-template-columns: 1fr; }
+  .sidebar {
+    position: sticky; top: 0; height: auto;
+    flex-direction: row; align-items: center; gap: var(--sp-6);
+    border-right: none; border-bottom: 1px solid var(--accent);
+    padding: var(--sp-4) var(--sp-6);
+    background: rgba(250,247,245,.96);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    z-index: 100; overflow-x: auto;
+  }
+  .side-brand-sub { display: none; }
+  .toc { flex-direction: row; gap: var(--sp-5); flex: 1; }
+  .toc-group { flex-direction: row; gap: var(--sp-3); align-items: center; }
+  .toc-group-label { display: none; }
+  .toc-link { border-left: none; padding: 0; white-space: nowrap; }
+  .toc-link.is-active { border-left: none; text-decoration: underline; text-underline-offset: 4px; }
+  .main { padding: var(--sp-10) var(--sp-6) var(--sp-16); }
+  .diagram, .tbl-wrap { margin-left: 0; margin-right: 0; }
+}
+@media (max-width: 640px) {
+  :root { --text-2xl: 30px; --text-xl: 22px; }
+  .main { padding: var(--sp-8) var(--sp-5) var(--sp-12); }
+  .section, .hero { padding: var(--sp-12) 0; }
+  .hero-lead { font-size: var(--text-md); }
+  .contrast { grid-template-columns: 1fr; }
+  .cards.cols-2, .cards.cols-3 { grid-template-columns: 1fr; }
+  .catalog { grid-template-columns: 1fr; }
+  .flow-step { grid-template-columns: 24px 1fr; }
+  .flow-actor { grid-column: 2; padding-top: 0; }
+  .flow-act { grid-column: 2; }
+}
+@media (max-width: 480px) {
+  .main { padding: var(--sp-6) var(--sp-4) var(--sp-10); }
+  .toc-group { gap: var(--sp-2); }
+}
+
+</style>
+</head>
+<body>
+
+<div class="layout">
+
+  <!-- ═══ SIDEBAR (JSON-rendered) ═══ -->
+  <aside class="sidebar">
+    <a class="side-brand" href="#top">
+      <svg class="side-brand-logo" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+        <rect x="1" y="1" width="24" height="24" rx="6" fill="#514545"/>
+        <path d="M7 13.2l3.4 3.4L19 8" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>
+        <span id="brand-name"></span>
+        <span class="side-brand-sub" id="brand-sub"></span>
+      </span>
+    </a>
+    <nav class="toc" id="toc"></nav>
+  </aside>
+
+  <!-- ═══ MAIN ═══ -->
+  <main class="main" id="top">
+    <div class="main-inner">
+      <header class="hero" id="hero"></header>
+      <div id="sections"></div>
+      <footer class="footer" id="footer"></footer>
+    </div>
+  </main>
+
+</div>
+
+<script>
+/* ═══════════════════════════════════════════
+   DATA — 全部內容由此載入（HTML 不含 Business Content）
+   Skeleton 階段：section body 尚未填入，待逐段建置
+   ─────────────────────────────────────────── */
+const DATA = {
+  meta: {
+    brand:   "eCheck",
+    sub:     "Architecture Case Study",
+    docTitle:"eCheck · Architecture Case Study"
+  },
+
+  hero: {
+    eyebrow: "Enterprise Digital Transformation · Food Safety",
+    title:   "把紙本巡檢，變成一套可稽核的數位系統",
+    lead:    "爭鮮 eCheck 是一套門市食安（FS）與品牌評比（BD）的行動巡檢平台。這份文件不談規格清單，而是還原一次真實的架構決策：面對什麼限制、怎麼設計、實作到什麼程度、又留下哪些缺口。",
+    tags:    ["Google Apps Script", "Vue 3", "Gemini 2.5 Flash", "BPM Agentflow", "Google Sheets"]
+  },
+
+  /* 四幕 · 10 段落。前三段免技術背景，後七段供深度審查 */
+  acts: [
+    {
+      id: "act-01", no: "Act 01", label: "Project Vision",
+      question: "為什麼要做這個系統？", audience: "所有人",
+      sections: [
+        {
+          id: "background", nav: "專案背景", eyebrow: "Act 01 — Project Vision",
+          title: "專案背景",
+          lead: "門市食安與品牌品質，過去仰賴督導帶著紙本表單逐店評核。問題不在於沒有標準，而在於標準無法被系統性地記錄與稽核。",
+          body: [
+            { type: "prose", paras: [
+              "爭鮮在全台有數百家門市，食安（FS）與品牌評比（BD）是兩條各自獨立、卻同樣關鍵的稽核線。督導每到一家店，要依當期版本的評核表逐項打分、記錄缺失、拍照存證，回辦公室再手動輸入試算表。",
+              "這條紙本流程運作超過十年，累積了穩定的評核標準與龐大的歷史數據。但隨著門市數量擴張與稽核頻率提升，紙本作業已成為品質管理的瓶頸。"
+            ]}
+          ]
+        },
+        {
+          id: "challenge", nav: "業務挑戰", eyebrow: "Act 01 — Project Vision",
+          title: "業務挑戰",
+          lead: "紙本流程有三個結構性問題，牽制了稽核效率與數據品質。",
+          body: [
+            { type: "prose", paras: [
+              "<strong>問題 01：缺失無法即時追蹤</strong> — 一張紙本表單從填寫到彙整可能耗時數日。主管與督導無法在現場即時看到該門市是否有致命缺失，待巡檢紀錄彙整後，缺失已難以立即補救。",
+              "<strong>問題 02：評分缺乏一致性</strong> — 加總與分級全靠人工，容易出現計算錯誤；同一項缺失在不同督導手中可能有不同的嚴重度評價，難以形成統一的品質標準。",
+              "<strong>問題 03：稽核軌跡薄弱</strong> — 事後難以還原「誰、在哪、何時、評了什麼」。紙本表單缺少時間戳與位置資訊，審計時難以驗證巡檢的真實性與規範性。"
+            ]},
+            { type: "contrast",
+              before: { label: "紙本流程 · 現狀", items: [
+                "紙本表單逐項手寫，事後再補鍵入試算表",
+                "缺失照片與表單分開保存，難以對應",
+                "分數人工加總、分級靠督導經驗",
+                "無 GPS、無時間戳，稽核軌跡難以還原"
+              ]},
+              after: { label: "數位化願景", items: [
+                "行動裝置即時填答，系統自動計分分級",
+                "照片、GPS、時間戳隨回應一併寫入",
+                "送出即產生 PDF 與可查詢的巡檢紀錄",
+                "Gemini 協助缺失分類並提供改善建議"
+              ]}
+            }
+          ]
+        },
+        {
+          id: "overview", nav: "解決方案", eyebrow: "Act 01 — Project Vision",
+          title: "解決方案概覽",
+          lead: "eCheck 不是把表單搬上網，而是在既有企業框架與零額外基礎設施的條件下，重新設計整個巡檢流程——從現場填答、自動計分、實時通知，到後端分析與可稽核的品質軌跡。",
+          body: [
+            { type: "prose", paras: [
+              "這套系統的設計核心來自三個現實限制，它們也是後續每個技術決策的源頭。不是為了追求『最先進』或『功能最完整』，而是在這些約束中找到最小化但足以支撐業務需求的架構。"
+            ]},
+            { type: "cards", cols: 3, items: [
+              { no: "約束 01", title: "沒有專屬後端預算",
+                text: "不新建伺服器或資料庫，改以 <strong>Google Apps Script</strong> 為後端、<strong>Google Sheets</strong> 為資料層，把維運成本壓到最低。" },
+              { no: "約束 02", title: "身份不能另立帳號",
+                text: "門市督導已有 <strong>BPM Agentflow</strong> 帳號，系統沿用其身份與簽核流程，不再建立第二套登入。" },
+              { no: "約束 03", title: "AI 有每日配額",
+                text: "<strong>Gemini</strong> 免費層每日呼叫有限，因此採規則優先分類、AI 補充，並以快取與配額控制避免超量。" }
+            ]},
+            { type: "prose", paras: [
+              "藉由這些設計約束，eCheck 達成四個核心價值：<strong>零新增基礎設施</strong>（運行於既有平台之上）、<strong>沿用企業身份</strong>（導入阻力最低）、<strong>品質可稽核</strong>（每筆巡檢含評分、缺失、照片、GPS、時間戳）、<strong>雙流程共用</strong>（食安 FS 與品牌評比 BD 共享同一套技術棧）。"
+            ]}
+          ]
+        }
+      ]
+    },
+    {
+      id: "act-02", no: "Act 02", label: "System Design",
+      question: "如何設計才正確？", audience: "架構師",
+      sections: [
+        {
+          id: "c4-l1", nav: "系統情境 C4 L1", eyebrow: "Act 02 — System Design · 給執行長 / 資訊長",
+          title: "系統情境（C4 Level 1）",
+          lead: "這是給執行長與資訊長的一頁——不談技術細節，只回答一件事：eCheck 站在企業版圖的哪個位置、與誰交換什麼。它把門市食安與品牌品質管理，接進公司既有的流程與帳號體系，用最低的基礎設施成本，換到一份可稽核的品質數據。",
+          body: [
+            { type: "svg",
+              svg: `<svg viewBox="0 0 1080 580" xmlns="http://www.w3.org/2000/svg" font-family="Noto Sans TC, system-ui, sans-serif">
+<defs>
+<marker id="ah" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#9D8E8E"/></marker>
+<marker id="ahs" markerWidth="9" markerHeight="9" refX="1.5" refY="4.5" orient="auto"><path d="M9,0 L0,4.5 L9,9 z" fill="#9D8E8E"/></marker>
+</defs>
+<rect x="0" y="0" width="1080" height="580" fill="#FFFFFF"/>
+<line x1="336" y1="160" x2="407" y2="205" stroke="#9D8E8E" stroke-width="1.5" marker-end="url(#ah)"/>
+<line x1="744" y1="160" x2="673" y2="205" stroke="#9D8E8E" stroke-width="1.5" marker-end="url(#ah)"/>
+<line x1="540" y1="205" x2="540" y2="144" stroke="#9D8E8E" stroke-width="1.5" marker-end="url(#ah)"/>
+<line x1="405" y1="375" x2="318" y2="430" stroke="#9D8E8E" stroke-width="1.5" marker-start="url(#ahs)" marker-end="url(#ah)"/>
+<line x1="541" y1="375" x2="541" y2="430" stroke="#9D8E8E" stroke-width="1.5" marker-start="url(#ahs)" marker-end="url(#ah)"/>
+<line x1="677" y1="375" x2="765" y2="430" stroke="#9D8E8E" stroke-width="1.5" marker-start="url(#ahs)" marker-end="url(#ah)"/>
+<rect x="380" y="205" width="320" height="170" rx="14" fill="#514545"/>
+<text x="540" y="253" font-size="23" font-weight="800" fill="#fff" text-anchor="middle">eCheck 巡檢平台</text>
+<text x="540" y="277" font-size="13.5" font-weight="600" fill="#E7D9D9" text-anchor="middle" letter-spacing="1">食安 FS ＋ 品牌評比 BD</text>
+<text x="540" y="303" font-size="13.5" fill="#D9C9C9" text-anchor="middle">行動巡檢 · 自動計分分級</text>
+<text x="540" y="324" font-size="13.5" fill="#D9C9C9" text-anchor="middle">AI 缺失分析 · PDF 報告</text>
+<text x="540" y="345" font-size="13.5" fill="#D9C9C9" text-anchor="middle">建立可稽核的品質軌跡</text>
+<rect x="120" y="44" width="250" height="116" rx="10" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1.2"/>
+<rect x="315.0" y="54" width="45.0" height="17" rx="8.5" fill="#FAF7F5" stroke="#C9B8B8" stroke-width="0.8"/>
+<text x="337.5" y="68" font-size="11.5" font-weight="600" fill="#756969" text-anchor="middle">人員</text>
+<text x="134" y="73" font-size="15.5" font-weight="800" fill="#514545">稽核員</text>
+<text x="134" y="92" font-size="12" font-family="JetBrains Mono, monospace" fill="#756969">評比部/食安部</text>
+<text x="134" y="112" font-size="13" fill="#756969">依當期版本逐項評核</text>
+<text x="134" y="130" font-size="13" fill="#756969">拍照 · 簽名 · 送出 · 產生巡檢報告</text>
+<rect x="440" y="44" width="200" height="100" rx="10" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1.2"/>
+<rect x="585.0" y="54" width="45.0" height="17" rx="8.5" fill="#FAF7F5" stroke="#C9B8B8" stroke-width="0.8"/>
+<text x="607.5" y="68" font-size="11.5" font-weight="600" fill="#756969" text-anchor="middle">人員</text>
+<text x="454" y="73" font-size="15.5" font-weight="800" fill="#514545">主管</text>
+<text x="454" y="92" font-size="12" font-family="JetBrains Mono, monospace" fill="#756969">食安/品質主管</text>
+<text x="454" y="112" font-size="13" fill="#756969">接收重大缺失通知</text>
+<rect x="710" y="44" width="250" height="116" rx="10" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1.2"/>
+<rect x="905.0" y="54" width="45.0" height="17" rx="8.5" fill="#FAF7F5" stroke="#C9B8B8" stroke-width="0.8"/>
+<text x="927.5" y="68" font-size="11.5" font-weight="600" fill="#756969" text-anchor="middle">人員</text>
+<text x="724" y="73" font-size="15.5" font-weight="800" fill="#514545">管理員</text>
+<text x="724" y="92" font-size="12" font-family="JetBrains Mono, monospace" fill="#756969">食安部 / 評比部 / 品牌管理</text>
+<text x="724" y="112" font-size="13" fill="#756969">巡檢項目版本管理</text>
+<rect x="92" y="430" width="268" height="116" rx="10" fill="#FFFFFF" stroke="#9D8E8E" stroke-width="1.2"/>
+<rect x="305.0" y="440" width="45.0" height="17" rx="8.5" fill="#FAF7F5" stroke="#9D8E8E" stroke-width="0.8"/>
+<text x="327.5" y="454" font-size="11.5" font-weight="600" fill="#9D8E8E" text-anchor="middle">系統</text>
+<text x="106" y="459" font-size="15.5" font-weight="800" fill="#514545">BPM Agentflow</text>
+<text x="106" y="478" font-size="12" font-family="JetBrains Mono, monospace" fill="#756969">企業流程平台整合</text>
+<text x="106" y="498" font-size="13" fill="#756969">權限管理 · 巡檢項目版本管理</text>
+<text x="106" y="516" font-size="13" fill="#756969">管理報表</text>
+<rect x="408" y="430" width="268" height="116" rx="10" fill="#FFFFFF" stroke="#9D8E8E" stroke-width="1.2"/>
+<rect x="621.0" y="440" width="45.0" height="17" rx="8.5" fill="#FAF7F5" stroke="#9D8E8E" stroke-width="0.8"/>
+<text x="643.5" y="454" font-size="11.5" font-weight="600" fill="#9D8E8E" text-anchor="middle">系統</text>
+<text x="422" y="459" font-size="15.5" font-weight="800" fill="#514545">Google Workspace</text>
+<text x="422" y="478" font-size="12" font-family="JetBrains Mono, monospace" fill="#756969">資料與檔案</text>
+<text x="422" y="498" font-size="13" fill="#756969">Sheets 儲存巡檢紀錄</text>
+<text x="422" y="516" font-size="13" fill="#756969">Drive 產出 PDF 報告</text>
+<rect x="724" y="430" width="268" height="116" rx="10" fill="#FFFFFF" stroke="#9D8E8E" stroke-width="1.2"/>
+<rect x="937.0" y="440" width="45.0" height="17" rx="8.5" fill="#FAF7F5" stroke="#9D8E8E" stroke-width="0.8"/>
+<text x="959.5" y="454" font-size="11.5" font-weight="600" fill="#9D8E8E" text-anchor="middle">系統</text>
+<text x="738" y="459" font-size="15.5" font-weight="800" fill="#514545">Gemini AI</text>
+<text x="738" y="478" font-size="12" font-family="JetBrains Mono, monospace" fill="#756969">智能分析</text>
+<text x="738" y="498" font-size="13" fill="#756969">缺失自動分類與嚴重度</text>
+<text x="738" y="516" font-size="13" fill="#756969">提供改善建議</text>
+<rect x="272" y="174" width="198" height="17" rx="8.5" fill="#fff" stroke="#C9B8B8" stroke-width="0.7"/>
+<text x="371" y="186" font-size="12.5" fill="#514545" text-anchor="middle">執行巡檢／評比 · 上傳缺失</text>
+<rect x="616" y="174" width="185" height="17" rx="8.5" fill="#fff" stroke="#C9B8B8" stroke-width="0.7"/>
+<text x="709" y="186" font-size="12.5" fill="#514545" text-anchor="middle">匯入評核版次 · 管理門市</text>
+<rect x="480" y="166" width="120" height="17" rx="8.5" fill="#fff" stroke="#C9B8B8" stroke-width="0.7"/>
+<text x="540" y="178" font-size="12.5" fill="#514545" text-anchor="middle">重大缺失即時通知</text>
+<rect x="269" y="394" width="185" height="17" rx="8.5" fill="#fff" stroke="#C9B8B8" stroke-width="0.7"/>
+<text x="362" y="406" font-size="12.5" fill="#514545" text-anchor="middle">沿用企業帳號登入 · 權限</text>
+<rect x="449" y="394" width="185" height="17" rx="8.5" fill="#fff" stroke="#C9B8B8" stroke-width="0.7"/>
+<text x="541" y="406" font-size="12.5" fill="#514545" text-anchor="middle">儲存巡檢紀錄 · 產出報告</text>
+<rect x="635" y="394" width="172" height="17" rx="8.5" fill="#fff" stroke="#C9B8B8" stroke-width="0.7"/>
+<text x="721" y="406" font-size="12.5" fill="#514545" text-anchor="middle">送缺失 · 取得智能分析</text>
+</svg>`,
+              legend: [
+                { k: "person", t: "人員" },
+                { k: "sys",    t: "外部系統" },
+                { k: "solid",  t: "雙向資料交換" }
+              ]
+            },
+            { type: "cards", cols: 3, items: [
+              { no: "價值 01", title: "零新增基礎設施",
+                text: "不建伺服器與資料庫，運行於 <strong>Google Workspace</strong> 與既有 <strong>BPM</strong> 之上，維運成本趨近於零。" },
+              { no: "價值 02", title: "沿用企業身份",
+                text: "不另立帳號，直接接上 <strong>BPM Agentflow</strong> 的登入與部門權限，導入阻力最低。" },
+              { no: "價值 03", title: "品質可稽核",
+                text: "每筆巡檢含評分、缺失、照片、<strong>GPS 與時間戳</strong>，形成可追溯的品質數據資產。" }
+            ]}
+          ]
+        },
+        {
+          id: "c4-l2", nav: "容器架構 C4 L2", eyebrow: "Act 02 — System Design", title: "容器架構（C4 Level 2）",
+          lead: "下圖依實際程式掃描結果繪製，非依名稱推測。四個色塊代表系統邊界，箭頭為資料流，虛線為次要／批次流程；每個元件標註 3–5 項主要職責，無法由原始碼證實者標為「待確認」。",
+          body: [
+            { type: "svg",
+              svg: `<svg viewBox="0 0 1136 751" xmlns="http://www.w3.org/2000/svg" font-family="Noto Sans TC, system-ui, sans-serif">
+<defs>
+<marker id="ah" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#9D8E8E"/></marker>
+</defs>
+<rect x="0" y="0" width="1136" height="751" fill="#FFFFFF"/>
+<rect x="18" y="60" width="186" height="273" rx="13" fill="#F1ECEA" stroke="#C9B8B8" stroke-width="1" stroke-opacity="0.55"/>
+<text x="30" y="84" font-size="13" font-weight="700" fill="#756969" letter-spacing="0.3">使用者</text>
+<rect x="222" y="60" width="334" height="575" rx="13" fill="#FBF4F2" stroke="#9D8E8E" stroke-width="1" stroke-opacity="0.55"/>
+<text x="234" y="84" font-size="13" font-weight="700" fill="#9D8E8E" letter-spacing="0.3">BPM Agentflow · Tomcat 中介層</text>
+<rect x="574" y="60" width="334" height="673" rx="13" fill="#F6F1EF" stroke="#514545" stroke-width="1" stroke-opacity="0.55"/>
+<text x="586" y="84" font-size="13" font-weight="700" fill="#514545" letter-spacing="0.3">Google Apps Script · 後端核心</text>
+<rect x="926" y="60" width="192" height="507" rx="13" fill="#EFE8E7" stroke="#9D8E8E" stroke-width="1" stroke-opacity="0.55"/>
+<text x="938" y="84" font-size="13" font-weight="700" fill="#756969" letter-spacing="0.3">外部服務 / 資料層</text>
+<line x1="192" y1="150" x2="234" y2="141" stroke="#9D8E8E" stroke-width="1.4" marker-end="url(#ah)"/>
+<line x1="192" y1="270" x2="234" y2="253" stroke="#9D8E8E" stroke-width="1.4" marker-end="url(#ah)"/>
+<line x1="192" y1="270" x2="234" y2="477" stroke="#9D8E8E" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+<path d="M234,141 L208,141 L208,374 L234,374" fill="none" stroke="#9D8E8E" stroke-width="1.4" marker-end="url(#ah)"/>
+<line x1="389" y1="302" x2="389" y2="316" stroke="#9D8E8E" stroke-width="1.4" marker-end="url(#ah)"/>
+<line x1="544" y1="374" x2="586" y2="168" stroke="#9D8E8E" stroke-width="1.4" marker-end="url(#ah)"/>
+<line x1="389" y1="509" x2="308" y2="523" stroke="#9D8E8E" stroke-width="1.4" marker-end="url(#ah)"/>
+<line x1="383" y1="572" x2="395" y2="572" stroke="#9D8E8E" stroke-width="1.4" marker-end="url(#ah)"/>
+<line x1="544" y1="572" x2="586" y2="168" stroke="#9D8E8E" stroke-width="1.4" marker-end="url(#ah)"/>
+<line x1="741" y1="244" x2="741" y2="258" stroke="#9D8E8E" stroke-width="1.4" marker-end="url(#ah)"/>
+<line x1="896" y1="307" x2="938" y2="322" stroke="#9D8E8E" stroke-width="1.4" marker-end="url(#ah)"/>
+<path d="M586,168 L560,168 L560,410 L586,410" fill="none" stroke="#9D8E8E" stroke-width="1.4" marker-end="url(#ah)"/>
+<line x1="896" y1="168" x2="938" y2="132" stroke="#9D8E8E" stroke-width="1.4" marker-end="url(#ah)"/>
+<line x1="896" y1="168" x2="938" y2="228" stroke="#9D8E8E" stroke-width="1.4" marker-end="url(#ah)"/>
+<line x1="896" y1="168" x2="938" y2="418" stroke="#9D8E8E" stroke-width="1.4" marker-end="url(#ah)"/>
+<line x1="896" y1="410" x2="938" y2="132" stroke="#9D8E8E" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+<path d="M586,497 L566,497 L566,307 L586,307" fill="none" stroke="#9D8E8E" stroke-width="1.4" marker-end="url(#ah)"/>
+<line x1="938" y1="512" x2="896" y2="497" stroke="#9D8E8E" stroke-width="1.4" marker-end="url(#ah)"/>
+<line x1="938" y1="512" x2="896" y2="584" stroke="#9D8E8E" stroke-width="1.4" marker-end="url(#ah)"/>
+<line x1="896" y1="678" x2="938" y2="132" stroke="#9D8E8E" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+<line x1="938" y1="512" x2="896" y2="678" stroke="#9D8E8E" stroke-width="1.4" marker-end="url(#ah)"/>
+<rect x="30" y="92" width="162" height="115" rx="9" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1"/>
+<text x="42" y="114" font-size="14" font-weight="700" fill="#514545">稽核員 · 食安/評比部</text>
+<text x="42" y="133" font-size="12.5" fill="#756969">開啟巡檢 APP · 填寫表單</text>
+<text x="42" y="150" font-size="12.5" fill="#756969">拍照 · 簽名 · 送出</text>
+<text x="42" y="167" font-size="12.5" fill="#756969">草稿自動存 · 離線佇列</text>
+<text x="42" y="184" font-size="12.5" fill="#756969">產生報告 PDF</text>
+<rect x="30" y="221" width="162" height="98" rx="9" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1"/>
+<text x="42" y="243" font-size="14" font-weight="700" fill="#514545">品牌管理</text>
+<text x="42" y="262" font-size="12.5" fill="#756969">BPM 巡檢版本管理／檢視</text>
+<text x="42" y="279" font-size="12.5" fill="#756969">Excel 匯入</text>
+<text x="42" y="296" font-size="12.5" fill="#756969">更新巡檢版本</text>
+<rect x="234" y="92" width="310" height="98" rx="9" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1"/>
+<text x="246" y="114" font-size="14" font-weight="700" fill="#514545">index.html · Vue 3 SPA</text>
+<text x="246" y="133" font-size="12.5" fill="#756969">巡檢／評比作業介面</text>
+<text x="246" y="150" font-size="12.5" fill="#756969">_gasCallRaw 統一發話</text>
+<text x="246" y="167" font-size="12.5" fill="#756969">localStorage 草稿＋離線佇列</text>
+<rect x="234" y="204" width="310" height="98" rx="9" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1"/>
+<text x="246" y="226" font-size="14" font-weight="700" fill="#514545">Dashboard.html · BI</text>
+<text x="246" y="245" font-size="12.5" fill="#756969">Leaflet 門市地圖／熱區</text>
+<text x="246" y="262" font-size="12.5" fill="#756969">Chart.js 雷達／泡泡圖</text>
+<text x="246" y="279" font-size="12.5" fill="#756969">嵌入 BPM iframe</text>
+<rect x="234" y="316" width="310" height="115" rx="9" fill="#FFFFFF" stroke="#514545" stroke-width="2"/>
+<rect x="234" y="316" width="4" height="115" rx="2" fill="#514545"/>
+<text x="246" y="338" font-size="14" font-weight="700" fill="#514545">proxyToGAS.jsp · 安全閘道</text>
+<rect x="488" y="324" width="46" height="17" rx="8.5" fill="#514545"/>
+<text x="511" y="336" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">核心</text>
+<text x="246" y="357" font-size="12.5" fill="#756969">dept-based RBAC 權限檢查</text>
+<text x="246" y="374" font-size="12.5" fill="#756969">fs／bd 型別伺服器端判定</text>
+<text x="246" y="391" font-size="12.5" fill="#756969">注入 empId · empName · dept</text>
+<text x="246" y="408" font-size="12.5" fill="#756969">簽 HMAC-SHA256 token</text>
+<rect x="234" y="445" width="310" height="64" rx="9" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1"/>
+<text x="246" y="467" font-size="14" font-weight="700" fill="#514545">uploadExcel.js · BPM Script Task</text>
+<text x="246" y="486" font-size="12.5" fill="#756969">版次匯入流程串接</text>
+<rect x="234" y="523" width="149" height="98" rx="9" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1"/>
+<text x="246" y="545" font-size="14" font-weight="700" fill="#514545">normalizeExcel.jsp</text>
+<text x="246" y="564" font-size="12.5" fill="#756969">攤平合併儲存格</text>
+<text x="246" y="581" font-size="12.5" fill="#756969">自動補項次</text>
+<text x="246" y="598" font-size="12.5" fill="#756969">產 __flat.xlsx</text>
+<rect x="395" y="523" width="149" height="98" rx="9" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1"/>
+<text x="407" y="545" font-size="14" font-weight="700" fill="#514545">validateExcel.jsp</text>
+<text x="407" y="564" font-size="12.5" fill="#756969">送出前欄位檢核</text>
+<text x="407" y="581" font-size="12.5" fill="#756969">與 normalize 同範本</text>
+<rect x="586" y="92" width="310" height="152" rx="9" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1"/>
+<text x="598" y="114" font-size="14" font-weight="700" fill="#514545">GAS.js · 主控制器</text>
+<text x="598" y="133" font-size="12.5" fill="#756969">doPost／doGet 入口</text>
+<text x="598" y="150" font-size="12.5" fill="#756969">18 Actions 路由</text>
+<text x="598" y="167" font-size="12.5" fill="#756969">HMAC 驗證（±1 window）</text>
+<text x="598" y="184" font-size="12.5" fill="#756969">saveResponse 存回應</text>
+<text x="598" y="201" font-size="12.5" fill="#756969">DocumentApp 產 PDF</text>
+<rect x="598" y="210" width="310" height="17" rx="8.5" fill="#F7E0E0" stroke="#B85C5C" stroke-width="0.8"/>
+<text x="608" y="222" font-size="11" font-weight="600" fill="#B85C5C">無 LockService · 並發保護待確認</text>
+<rect x="586" y="258" width="310" height="98" rx="9" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1"/>
+<text x="598" y="280" font-size="14" font-weight="700" fill="#514545">gemini_helper.js · AI 封裝</text>
+<text x="598" y="299" font-size="12.5" fill="#756969">缺失分類／嚴重度／建議</text>
+<text x="598" y="316" font-size="12.5" fill="#756969">throttle 15s · 每日上限 18</text>
+<text x="598" y="333" font-size="12.5" fill="#756969">結果 cache 6hr</text>
+<rect x="586" y="370" width="310" height="81" rx="9" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1"/>
+<text x="598" y="392" font-size="14" font-weight="700" fill="#514545">importExcel.js · 版次匯入</text>
+<text x="598" y="411" font-size="12.5" fill="#756969">Drive convert xlsx→Sheet</text>
+<text x="598" y="428" font-size="12.5" fill="#756969">Sheets 讀值寫「巡檢版次」</text>
+<rect x="586" y="465" width="310" height="64" rx="9" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1"/>
+<text x="598" y="487" font-size="14" font-weight="700" fill="#514545">ai_batch.js · 批次分析</text>
+<text x="598" y="506" font-size="12.5" fill="#756969">週／月批次 AI（時間觸發）</text>
+<rect x="586" y="543" width="310" height="81" rx="9" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1"/>
+<text x="598" y="565" font-size="14" font-weight="700" fill="#514545">maintenance.js · 維運</text>
+<text x="598" y="584" font-size="12.5" fill="#756969">清理 Properties／Cache</text>
+<text x="598" y="601" font-size="12.5" fill="#756969">週日 03:00 Trigger</text>
+<rect x="586" y="638" width="310" height="81" rx="9" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1"/>
+<text x="598" y="660" font-size="14" font-weight="700" fill="#514545">update_StoreLocation.js · 座標匯入</text>
+<text x="598" y="679" font-size="12.5" fill="#756969">每日 05:30 讀信 → Advanced Drive 轉檔</text>
+<text x="598" y="696" font-size="12.5" fill="#756969">過濾停業/關閉 → 覆寫門市座標</text>
+<rect x="938" y="92" width="168" height="81" rx="9" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1"/>
+<text x="950" y="114" font-size="14" font-weight="700" fill="#514545">Google Sheets · FS</text>
+<text x="950" y="133" font-size="12.5" fill="#756969">食安試算表 · 10 分頁</text>
+<text x="950" y="150" font-size="12.5" fill="#756969">版次表 5 欄</text>
+<rect x="938" y="187" width="168" height="81" rx="9" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1"/>
+<text x="950" y="209" font-size="14" font-weight="700" fill="#514545">Google Sheets · BD</text>
+<text x="950" y="228" font-size="12.5" fill="#756969">評比試算表 · 9 分頁</text>
+<text x="950" y="245" font-size="12.5" fill="#756969">版次表 7 欄（多品牌）</text>
+<rect x="938" y="282" width="168" height="81" rx="9" fill="#FFFFFF" stroke="#B85C5C" stroke-width="1"/>
+<text x="950" y="304" font-size="14" font-weight="700" fill="#B85C5C">Gemini API · 外部</text>
+<text x="950" y="323" font-size="12.5" fill="#756969">gemini-2.5-flash</text>
+<text x="950" y="340" font-size="12.5" fill="#756969">free 5 RPM／20 RPD</text>
+<rect x="938" y="377" width="168" height="81" rx="9" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1"/>
+<text x="950" y="399" font-size="14" font-weight="700" fill="#514545">Google Drive</text>
+<text x="950" y="418" font-size="12.5" fill="#756969">簽名 PNG</text>
+<text x="950" y="435" font-size="12.5" fill="#756969">月報 PDF／資料夾</text>
+<rect x="938" y="472" width="168" height="81" rx="9" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1"/>
+<text x="950" y="494" font-size="14" font-weight="700" fill="#514545">時間觸發器 · Trigger</text>
+<text x="950" y="513" font-size="12.5" fill="#756969">週／月 AI 分析</text>
+<text x="950" y="530" font-size="12.5" fill="#756969">週日維運清理</text>
+<rect x="138" y="248" width="139" height="16" rx="8" fill="#fff" stroke="#C9B8B8" stroke-width="0.6"/>
+<text x="208" y="260" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#756969" text-anchor="middle">JSESSIONID</text>
+<rect x="370" y="300" width="39" height="16" rx="8" fill="#fff" stroke="#C9B8B8" stroke-width="0.6"/>
+<text x="389" y="312" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#756969" text-anchor="middle">唯讀</text>
+<rect x="496" y="262" width="139" height="16" rx="8" fill="#fff" stroke="#C9B8B8" stroke-width="0.6"/>
+<text x="565" y="274" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#756969" text-anchor="middle">HMAC token</text>
+<rect x="477" y="361" width="176" height="16" rx="8" fill="#fff" stroke="#C9B8B8" stroke-width="0.6"/>
+<text x="565" y="373" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#756969" text-anchor="middle">importVersion</text>
+<rect x="703" y="242" width="76" height="16" rx="8" fill="#fff" stroke="#C9B8B8" stroke-width="0.6"/>
+<text x="741" y="254" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#756969" text-anchor="middle">★/▲缺失</text>
+<rect x="885" y="306" width="64" height="16" rx="8" fill="#fff" stroke="#C9B8B8" stroke-width="0.6"/>
+<text x="917" y="318" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#756969" text-anchor="middle">REST</text>
+<rect x="898" y="141" width="39" height="16" rx="8" fill="#fff" stroke="#C9B8B8" stroke-width="0.6"/>
+<text x="917" y="153" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#756969" text-anchor="middle">讀寫</text>
+<rect x="872" y="284" width="89" height="16" rx="8" fill="#fff" stroke="#C9B8B8" stroke-width="0.6"/>
+<text x="917" y="296" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#756969" text-anchor="middle">簽名/PDF</text>
+<rect x="866" y="262" width="102" height="16" rx="8" fill="#fff" stroke="#C9B8B8" stroke-width="0.6"/>
+<text x="917" y="274" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#756969" text-anchor="middle">convert</text>
+<rect x="546" y="393" width="39" height="16" rx="8" fill="#fff" stroke="#C9B8B8" stroke-width="0.6"/>
+<text x="566" y="405" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#756969" text-anchor="middle">批次</text>
+<rect x="898" y="496" width="39" height="16" rx="8" fill="#fff" stroke="#C9B8B8" stroke-width="0.6"/>
+<text x="917" y="508" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#756969" text-anchor="middle">觸發</text>
+<rect x="898" y="396" width="39" height="16" rx="8" fill="#fff" stroke="#C9B8B8" stroke-width="0.6"/>
+<text x="917" y="408" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#756969" text-anchor="middle">覆寫</text>
+<rect x="898" y="586" width="39" height="16" rx="8" fill="#fff" stroke="#C9B8B8" stroke-width="0.6"/>
+<text x="917" y="598" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#756969" text-anchor="middle">每日</text>
+</svg>`,
+              legend: [
+            { k: "key",  t: "核心元件（安全閘道）" },
+            { k: "ext",  t: "外部服務" },
+            { k: "risk", t: "待確認 / 已知缺口" },
+            { k: "dash", t: "次要 / 批次流程" }
+          ]
+            },
+            { type: "table",
+              caption: "系統元件清單 · 13 支程式（掃描實證）",
+              cols: ["元件", "所在層", "主要職責", "呼叫對象", "服務 / 資料"],
+              rows: [
+            ["index.html", "BPM 前端", "Vue 3 SPA 巡檢／評比作業；<strong>_gasCallRaw</strong> 統一發話", "proxyToGAS.jsp", "localStorage（草稿＋離線佇列）"],
+            ["Dashboard.html", "BPM 前端", "BI 儀表板", "proxyToGAS.jsp", "Leaflet、Chart.js"],
+            ["proxyToGAS.jsp", "BPM 中介", "<strong>RBAC 權限檢查＋fs/bd 型別判定＋注入身份＋簽 HMAC</strong>", "GAS /exec", "BPM Session"],
+            ["uploadExcel.js", "BPM 流程", "版次匯入流程串接（Script Task）", "normalize→validate→GAS", "—"],
+            ["normalizeExcel.jsp", "BPM 中介", "Excel 攤平合併格＋自動補項次", "—", "—"],
+            ["validateExcel.jsp", "BPM 中介", "送出前欄位檢核", "—", "—"],
+            ["GAS.js", "GAS", "doPost／18 Actions 路由；saveResponse 存回應；DocumentApp 產 PDF", "gemini_helper、importExcel", "Sheets、Drive、Doc、Cache、Properties、Mail<br><span class='risk'>（無 LockService · 待確認）</span>"],
+            ["gemini_helper.js", "GAS", "缺失分類／嚴重度／建議；配額 18/日；cache 6hr", "Gemini API", "UrlFetch、Cache、Properties"],
+            ["importExcel.js", "GAS", "Excel→「巡檢版次」匯入", "Drive／Sheets API", "Drive、Sheets、ScriptApp"],
+            ["ai_batch.js", "GAS", "週／月批次 AI 分析（時間觸發）", "gemini_helper", "Utilities"],
+            ["maintenance.js", "GAS", "清理 Properties／Cache；設週日 03:00 Trigger", "—", "ScriptApp、Properties、Cache"],
+            ["cleanupNow.js", "GAS", "手動即時清理", "—", "Properties、Cache"],
+            ["update_StoreLocation.js", "GAS", "門市座標每日匯入（Gmail → 覆寫）", "時間觸發", "Gmail、Drive（進階）、Sheets"]
+              ]
+            }
+          ]
+        },
+        {
+          id: "components", nav: "元件目錄", eyebrow: "Act 02 — System Design", title: "元件目錄",
+          lead: "把系統拆成九個邏輯元件，由外圍（使用者介面）往核心（後端與資料）排列。每個元件標註風險等級、對外介面、對應原始碼與關鍵業務規則；高風險與待確認項目已明確標出。",
+          body: [
+            { type: "catalog", items: [
+              { no: "C1", name: "巡檢前端", risk: "low", riskLabel: "低風險",
+                role: "稽核員的行動作業介面（Vue 3 SPA），支援草稿自動存與離線佇列補送。",
+                meta: [{ k: "介面", v: "送 <code>proxyToGAS.jsp</code>（JSON）" }, { k: "原始碼", v: "<code>index.html</code>" }, { k: "規則", v: "離線佇列自動補送、草稿本地留存" }] },
+              { no: "C2", name: "BI 儀表板", risk: "low", riskLabel: "低風險",
+                role: "管理員的視覺化分析：門市地圖、缺失熱區、AI 雷達與泡泡圖。",
+                meta: [{ k: "介面", v: "唯讀 actions → <code>proxyToGAS.jsp</code>" }, { k: "原始碼", v: "<code>Dashboard.html</code>" }, { k: "規則", v: "讀取一律走 Cache" }] },
+              { no: "C3", name: "安全閘道", risk: "high", riskLabel: "高風險",
+                role: "前端與 GAS 之間唯一通道，負責認證、授權與身份注入。",
+                meta: [{ k: "介面", v: "前端 → GAS <code>/exec</code>" }, { k: "原始碼", v: "<code>proxyToGAS.jsp</code>" }, { k: "規則", v: "依 dept 做 RBAC；fs/bd 型別由伺服器決定；<span class='risk'>secret 硬編於原始碼（待確認）</span>" }] },
+              { no: "C4", name: "GAS 主控制器", risk: "high", riskLabel: "高風險",
+                role: "後端核心：18 個 Action 的路由與業務邏輯、存回應、產 PDF。",
+                meta: [{ k: "介面", v: "18 Actions（POST）" }, { k: "原始碼", v: "<code>GAS.js</code>" }, { k: "規則", v: "HMAC ±1 window；<span class='risk'>saveResponse 無並發鎖（待確認）</span>" }] },
+              { no: "C5", name: "AI 分析引擎", risk: "med", riskLabel: "中風險",
+                role: "將 ★/▲ 缺失送 Gemini 取得分類、嚴重度與改善建議；規則優先、AI 補充。",
+                meta: [{ k: "介面", v: "GAS → Gemini REST" }, { k: "原始碼", v: "<code>gemini_helper.js · ai_batch.js</code>" }, { k: "規則", v: "每日 18、throttle 15s、cache 6hr" }] },
+              { no: "C6", name: "Excel 匯入管線", risk: "med", riskLabel: "中風險",
+                role: "巡檢版次由 Excel 範本匯入，前處理攤平與補項次後才進 GAS。",
+                meta: [{ k: "介面", v: "BPM → GAS <code>importVersionFromExcel</code>" }, { k: "原始碼", v: "<code>uploadExcel.js · normalizeExcel.jsp · validateExcel.jsp · importExcel.js</code>" }, { k: "規則", v: "先 normalize + validate 才轉檔" }] },
+              { no: "C7", name: "資料層", risk: "med", riskLabel: "中風險",
+                role: "以 Google Sheets 作為資料庫，食安 10 分頁、評比 9 分頁。",
+                meta: [{ k: "介面", v: "GAS 讀寫" }, { k: "原始碼", v: "Google Sheets FS / BD" }, { k: "規則", v: "fs/bd 雙路徑分流；版次表 5 / 7 欄" }] },
+              { no: "C8", name: "檔案與通知", risk: "low", riskLabel: "低風險",
+                role: "簽名圖與 PDF 報告存 Drive，重大缺失以 Email 通知主管。",
+                meta: [{ k: "介面", v: "GAS → Drive / MailApp" }, { k: "原始碼", v: "<code>GAS.js</code>" }, { k: "規則", v: "依月份歸檔；缺失 ≥ 4 寄信" }] },
+              { no: "C9", name: "維運排程", risk: "low", riskLabel: "低風險",
+                role: "清理 Properties / Cache 與門市座標每日匯入等背景維運。",
+                meta: [{ k: "介面", v: "時間觸發器" }, { k: "原始碼", v: "<code>maintenance.js · cleanupNow.js · update_StoreLocation.js</code>" }, { k: "規則", v: "週日 03:00 清理；每日 05:30 匯入座標（需 Advanced Drive API）" }] }
+            ]}
+          ]
+        },
+        {
+          id: "workflow", nav: "系統工作流", eyebrow: "Act 02 — System Design",
+          title: "系統工作流（Enterprise Workflow）",
+          lead: "從使用者開啟巡檢 App 到最終在 Dashboard 查詢分析，eCheck 系統經歷 12 個完整的工作步驟。下圖按五個階段展開：初始化 → 離線工作 → 同步上傳 → 後端處理 → 查詢。每個步驟標註關鍵 Component、API、以及離線時的特殊處理機制。",
+          body: [
+            { type: "svg",
+              svg: `<svg viewBox="0 0 1136 900" xmlns="http://www.w3.org/2000/svg" font-family="Noto Sans TC, system-ui, sans-serif"><defs><marker id="arrowEnd" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#756969"/></marker><pattern id="offlinePattern" patternUnits="userSpaceOnUse" width="4" height="4"><path d="M0,0 l4,4 M4,0 l-4,4" stroke="#B85C5C" stroke-width="1"/></pattern></defs><rect width="1136" height="900" fill="#FFFFFF"/><text x="20" y="20" font-size="20" font-weight="800" fill="#514545">eCheck 巡檢完整流程</text><text x="20" y="42" font-size="11" fill="#756969" font-family="JetBrains Mono, monospace">Enterprise Workflow: 12 Steps from App Launch to Dashboard Analysis</text><rect x="40" y="110" width="332" height="260" rx="8" fill="#F5EFE8" stroke="#C9B8B8" stroke-width="1" stroke-opacity="0.5"/><text x="206.0" y="135" font-size="12" font-weight="700" fill="#514545" text-anchor="middle">初始化</text><rect x="50" y="155" width="70" height="85" rx="6" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1.5" /><text x="85.0" y="175" font-size="11" font-weight="800" fill="#514545" text-anchor="middle">01</text><text x="85.0" y="195" font-size="9" font-weight="600" fill="#2B2727" text-anchor="middle">開啟巡檢App</text><rect x="100" y="158" width="16" height="12" rx="2" fill="#FAF7F5" stroke="#756969" stroke-width="0.5"/><text x="108" y="167" font-size="7" font-weight="700" fill="#756969" text-anchor="middle">U</text><rect x="128" y="155" width="70" height="85" rx="6" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1.5" /><text x="163.0" y="175" font-size="11" font-weight="800" fill="#514545" text-anchor="middle">02</text><text x="163.0" y="195" font-size="9" font-weight="600" fill="#2B2727" text-anchor="middle">身份驗證</text><rect x="178" y="158" width="16" height="12" rx="2" fill="#FAF7F5" stroke="#756969" stroke-width="0.5"/><text x="186" y="167" font-size="7" font-weight="700" fill="#756969" text-anchor="middle">B</text><rect x="206" y="155" width="70" height="85" rx="6" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1.5" /><text x="241.0" y="175" font-size="11" font-weight="800" fill="#514545" text-anchor="middle">03</text><text x="241.0" y="195" font-size="9" font-weight="600" fill="#2B2727" text-anchor="middle">載入門市/定位</text><rect x="256" y="158" width="16" height="12" rx="2" fill="#FAF7F5" stroke="#756969" stroke-width="0.5"/><text x="264" y="167" font-size="7" font-weight="700" fill="#756969" text-anchor="middle">G</text><rect x="284" y="155" width="70" height="85" rx="6" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1.5" /><text x="319.0" y="175" font-size="11" font-weight="800" fill="#514545" text-anchor="middle">04</text><text x="319.0" y="195" font-size="9" font-weight="600" fill="#2B2727" text-anchor="middle">載入版本題目</text><rect x="334" y="158" width="16" height="12" rx="2" fill="#FAF7F5" stroke="#756969" stroke-width="0.5"/><text x="342" y="167" font-size="7" font-weight="700" fill="#756969" text-anchor="middle">G</text><rect x="387" y="110" width="176" height="260" rx="8" fill="#FCF4F0" stroke="#C9B8B8" stroke-width="1" stroke-opacity="0.5"/><text x="475.0" y="135" font-size="12" font-weight="700" fill="#514545" text-anchor="middle">離線工作</text><rect x="397" y="155" width="70" height="85" rx="6" fill="#F7E0E0" stroke="#B85C5C" stroke-width="1.5" stroke-dasharray="3 2"/><text x="432.0" y="175" font-size="11" font-weight="800" fill="#514545" text-anchor="middle">05</text><text x="432.0" y="195" font-size="9" font-weight="600" fill="#2B2727" text-anchor="middle">巡檢填答</text><rect x="447" y="158" width="16" height="12" rx="2" fill="#FAF7F5" stroke="#756969" stroke-width="0.5"/><text x="455" y="167" font-size="7" font-weight="700" fill="#756969" text-anchor="middle">U</text><rect x="475" y="155" width="70" height="85" rx="6" fill="#F7E0E0" stroke="#B85C5C" stroke-width="1.5" stroke-dasharray="3 2"/><text x="510.0" y="175" font-size="11" font-weight="800" fill="#514545" text-anchor="middle">06</text><text x="510.0" y="195" font-size="9" font-weight="600" fill="#2B2727" text-anchor="middle">拍照/簽名</text><rect x="525" y="158" width="16" height="12" rx="2" fill="#FAF7F5" stroke="#756969" stroke-width="0.5"/><text x="533" y="167" font-size="7" font-weight="700" fill="#756969" text-anchor="middle">U</text><rect x="578" y="110" width="98" height="260" rx="8" fill="#F7E0E0" stroke="#C9B8B8" stroke-width="1" stroke-opacity="0.5"/><text x="627.0" y="135" font-size="12" font-weight="700" fill="#514545" text-anchor="middle">同步上傳</text><rect x="588" y="155" width="70" height="85" rx="6" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1.5" /><text x="623.0" y="175" font-size="11" font-weight="800" fill="#514545" text-anchor="middle">07</text><text x="623.0" y="195" font-size="9" font-weight="600" fill="#2B2727" text-anchor="middle">儲存回應</text><rect x="638" y="158" width="16" height="12" rx="2" fill="#FAF7F5" stroke="#756969" stroke-width="0.5"/><text x="646" y="167" font-size="7" font-weight="700" fill="#756969" text-anchor="middle">G</text><rect x="691" y="110" width="332" height="260" rx="8" fill="#F0E8E5" stroke="#C9B8B8" stroke-width="1" stroke-opacity="0.5"/><text x="857.0" y="135" font-size="12" font-weight="700" fill="#514545" text-anchor="middle">後端處理</text><rect x="701" y="155" width="70" height="85" rx="6" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1.5" /><text x="736.0" y="175" font-size="11" font-weight="800" fill="#514545" text-anchor="middle">08</text><text x="736.0" y="195" font-size="9" font-weight="600" fill="#2B2727" text-anchor="middle">產生PDF</text><rect x="751" y="158" width="16" height="12" rx="2" fill="#FAF7F5" stroke="#756969" stroke-width="0.5"/><text x="759" y="167" font-size="7" font-weight="700" fill="#756969" text-anchor="middle">G</text><rect x="779" y="155" width="70" height="85" rx="6" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1.5" /><text x="814.0" y="175" font-size="11" font-weight="800" fill="#514545" text-anchor="middle">09</text><text x="814.0" y="195" font-size="9" font-weight="600" fill="#2B2727" text-anchor="middle">Email通知</text><rect x="829" y="158" width="16" height="12" rx="2" fill="#FAF7F5" stroke="#756969" stroke-width="0.5"/><text x="837" y="167" font-size="7" font-weight="700" fill="#756969" text-anchor="middle">G</text><rect x="857" y="155" width="70" height="85" rx="6" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1.5" /><text x="892.0" y="175" font-size="11" font-weight="800" fill="#514545" text-anchor="middle">10</text><text x="892.0" y="195" font-size="9" font-weight="600" fill="#2B2727" text-anchor="middle">AI分析</text><rect x="907" y="158" width="16" height="12" rx="2" fill="#FAF7F5" stroke="#756969" stroke-width="0.5"/><text x="915" y="167" font-size="7" font-weight="700" fill="#756969" text-anchor="middle">E</text><rect x="935" y="155" width="70" height="85" rx="6" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1.5" /><text x="970.0" y="175" font-size="11" font-weight="800" fill="#514545" text-anchor="middle">11</text><text x="970.0" y="195" font-size="9" font-weight="600" fill="#2B2727" text-anchor="middle">更新統計表</text><rect x="985" y="158" width="16" height="12" rx="2" fill="#FAF7F5" stroke="#756969" stroke-width="0.5"/><text x="993" y="167" font-size="7" font-weight="700" fill="#756969" text-anchor="middle">G</text><rect x="1038" y="110" width="98" height="260" rx="8" fill="#F5F0EB" stroke="#C9B8B8" stroke-width="1" stroke-opacity="0.5"/><text x="1087.0" y="135" font-size="12" font-weight="700" fill="#514545" text-anchor="middle">查詢</text><rect x="1048" y="155" width="70" height="85" rx="6" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1.5" /><text x="1083.0" y="175" font-size="11" font-weight="800" fill="#514545" text-anchor="middle">12</text><text x="1083.0" y="190" font-size="9" font-weight="600" fill="#2B2727" text-anchor="middle">Dashboard查詢</text><rect x="1098" y="158" width="16" height="12" rx="2" fill="#FAF7F5" stroke="#756969" stroke-width="0.5"/><text x="1106" y="167" font-size="7" font-weight="700" fill="#756969" text-anchor="middle">U</text><text x="20" y="380" font-size="13" font-weight="700" fill="#514545">各步驟詳情</text><text x="20" y="400" font-size="10" font-weight="600" fill="#514545">01 開啟巡檢App · index.html (Vue 3) · _gasCallRaw("/validateSession")</text><text x="20" y="420" font-size="10" font-weight="600" fill="#514545">02 身份驗證 · proxyToGAS.jsp · HMAC-SHA256 token + dept RBAC</text><text x="20" y="440" font-size="10" font-weight="600" fill="#514545">03 載入門市/定位 · GAS.js · _gasCallRaw("/getStores")</text><text x="20" y="460" font-size="10" font-weight="600" fill="#514545">04 載入版本題目 · GAS.js · _gasCallRaw("/getVersion")</text><text x="20" y="480" font-size="10" font-weight="600" fill="#514545">05 巡檢填答 · index.html Form · localStorage (草稿)</text><text x="1040" y="480" font-size="9" font-weight="700" fill="#B85C5C">⎈ 離線</text><text x="20" y="500" font-size="10" font-weight="600" fill="#514545">06 拍照/簽名 · Canvas API · localStorage + 佇列</text><text x="1040" y="500" font-size="9" font-weight="700" fill="#B85C5C">⎈ 離線</text><text x="20" y="520" font-size="10" font-weight="600" fill="#514545">07 儲存回應 · GAS.js (saveResponse) · _gasCallRaw("/saveResponse")</text><text x="20" y="540" font-size="10" font-weight="600" fill="#514545">08 產生PDF · DocumentApp · generateReport() → Drive</text><text x="20" y="560" font-size="10" font-weight="600" fill="#514545">09 Email通知 · GAS.js (MailApp) · (內部觸發)</text><text x="20" y="580" font-size="10" font-weight="600" fill="#514545">10 AI分析 · gemini_helper.js · Gemini 2.5 Flash</text><text x="20" y="600" font-size="10" font-weight="600" fill="#514545">11 更新統計表 · maintenance.js · (定時觸發)</text><text x="20" y="620" font-size="10" font-weight="600" fill="#514545">12 Dashboard查詢 · Dashboard.html · Sheets 彙總讀取</text><text x="20" y="840" font-size="11" font-weight="700" fill="#514545">圖例</text><rect x="20" y="852" width="12" height="12" rx="2" fill="#FFFFFF" stroke="#C9B8B8" stroke-width="1"/><text x="38" y="862" font-size="9" fill="#2B2727">即時同步</text><rect x="200" y="852" width="12" height="12" rx="2" fill="#F7E0E0" stroke="#B85C5C" stroke-width="1" stroke-dasharray="2 2"/><text x="218" y="862" font-size="9" fill="#2B2727">離線工作 (localStorage)</text><rect x="380" y="852" width="12" height="12" rx="2" fill="#FAF7F5" stroke="#9D8E8E" stroke-width="1"/><text x="398" y="862" font-size="9" fill="#2B2727">外部服務</text></svg>`
+            }
+          ]
+        },
+        {
+          id: "domain", nav: "領域模型", eyebrow: "Act 02 — System Design", title: "領域模型",
+          lead: "資料以 Google Sheets 為載體，六個核心實體＋一個操作日誌構成領域模型。欄位名稱與關聯皆取自實際寫入程式（saveResponse、_appendSubDefectStats、gemini_helper），非推測。食安（FS）與品牌評比（BD）為兩本結構相同的獨立試算表。",
+          body: [
+            { type: "svg",
+              svg: `<svg viewBox="0 0 1080 580" xmlns="http://www.w3.org/2000/svg" font-family="Noto Sans TC, system-ui, sans-serif">
+<defs>
+<marker id="d1" markerWidth="8" markerHeight="8" refX="4" refY="4" orient="auto"><circle cx="4" cy="4" r="3" fill="#FFFFFF" stroke="#9D8E8E" stroke-width="1.2"/></marker>
+<marker id="dN" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M1,1 L9,5 L1,9" fill="none" stroke="#9D8E8E" stroke-width="1.2"/></marker>
+</defs>
+<rect x="0" y="0" width="1080" height="580" fill="#FFFFFF"/>
+<line x1="298" y1="144" x2="415" y2="162" stroke="#9D8E8E" stroke-width="1.4" marker-start="url(#d1)" marker-end="url(#dN)"/>
+<line x1="782" y1="152" x2="665" y2="166" stroke="#9D8E8E" stroke-width="1.4" marker-start="url(#d1)" marker-end="url(#dN)"/>
+<line x1="415" y1="281" x2="276" y2="392" stroke="#9D8E8E" stroke-width="1.4" marker-start="url(#d1)" marker-end="url(#dN)"/>
+<line x1="298" y1="474" x2="415" y2="474" stroke="#9D8E8E" stroke-width="1.4" marker-start="url(#d1)" marker-end="url(#dN)"/>
+<line x1="665" y1="415" x2="782" y2="359" stroke="#9D8E8E" stroke-width="1.4" marker-start="url(#d1)" marker-end="url(#dN)"/>
+<rect x="48" y="54" width="250" height="141" rx="9" fill="#FFFFFF" stroke="#9D8E8E" stroke-width="1.2"/>
+<path d="M48,68 q0,-9 9,-9 h232 q9,0 9,9 v26 h-250 z" fill="#514545"/>
+<text x="62" y="75" font-size="14.5" font-weight="800" fill="#fff">巡檢版次</text>
+<text x="286" y="75" font-size="11" font-family="JetBrains Mono, monospace" fill="#D9C9C9" text-anchor="end">Version</text>
+<rect x="58" y="98" width="24" height="14" rx="7" fill="#514545"/>
+<text x="70" y="110" font-size="10" font-weight="700" fill="#fff" text-anchor="middle">PK</text>
+<text x="90" y="110" font-size="13" font-weight="700" fill="#514545">版次ID</text>
+<line x1="48" y1="117" x2="298" y2="117" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="62" y="133" font-size="13" fill="#2B2727">版次標籤 · 建立日期</text>
+<line x1="48" y1="140" x2="298" y2="140" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="62" y="156" font-size="13" fill="#2B2727">項目 JSON</text>
+<line x1="48" y1="163" x2="298" y2="163" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="62" y="179" font-size="12" font-style="italic" fill="#756969">FS 5 欄 · BD 7 欄（含品牌）</text>
+<rect x="782" y="54" width="250" height="164" rx="9" fill="#FFFFFF" stroke="#9D8E8E" stroke-width="1.2"/>
+<path d="M782,68 q0,-9 9,-9 h232 q9,0 9,9 v26 h-250 z" fill="#514545"/>
+<text x="796" y="75" font-size="14.5" font-weight="800" fill="#fff">門市座標</text>
+<text x="1020" y="75" font-size="11" font-family="JetBrains Mono, monospace" fill="#D9C9C9" text-anchor="end">Store</text>
+<rect x="792" y="98" width="24" height="14" rx="7" fill="#514545"/>
+<text x="804" y="110" font-size="10" font-weight="700" fill="#fff" text-anchor="middle">PK</text>
+<text x="824" y="110" font-size="13" font-weight="700" fill="#514545">門市名稱</text>
+<line x1="782" y1="117" x2="1032" y2="117" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="796" y="133" font-size="13" fill="#2B2727">緯度 · 經度</text>
+<line x1="782" y1="140" x2="1032" y2="140" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="796" y="156" font-size="13" fill="#2B2727">品牌 · 地區 · 縣市</text>
+<line x1="782" y1="163" x2="1032" y2="163" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="796" y="179" font-size="13" fill="#2B2727">店號 · 門市類型 · 品牌區</text>
+<line x1="782" y1="186" x2="1032" y2="186" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="796" y="202" font-size="12" font-style="italic" fill="#756969">共 10 欄 · 每日整批覆寫</text>
+<rect x="415" y="54" width="250" height="256" rx="9" fill="#FFFFFF" stroke="#9D8E8E" stroke-width="1.2"/>
+<path d="M415,68 q0,-9 9,-9 h232 q9,0 9,9 v26 h-250 z" fill="#514545"/>
+<text x="429" y="75" font-size="14.5" font-weight="800" fill="#fff">巡檢回應</text>
+<text x="653" y="75" font-size="11" font-family="JetBrains Mono, monospace" fill="#D9C9C9" text-anchor="end">Response</text>
+<rect x="425" y="98" width="24" height="14" rx="7" fill="#514545"/>
+<text x="437" y="110" font-size="10" font-weight="700" fill="#fff" text-anchor="middle">PK</text>
+<text x="457" y="110" font-size="13" font-weight="700" fill="#514545">回應ID</text>
+<line x1="415" y1="117" x2="665" y2="117" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<rect x="425" y="121" width="24" height="14" rx="7" fill="#FFFFFF" stroke="#9D8E8E" stroke-width="1"/>
+<text x="437" y="133" font-size="10" font-weight="700" fill="#9D8E8E" text-anchor="middle">FK</text>
+<text x="457" y="133" font-size="13" font-weight="600" fill="#2B2727">門市</text>
+<line x1="415" y1="140" x2="665" y2="140" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<rect x="425" y="144" width="24" height="14" rx="7" fill="#FFFFFF" stroke="#9D8E8E" stroke-width="1"/>
+<text x="437" y="156" font-size="10" font-weight="700" fill="#9D8E8E" text-anchor="middle">FK</text>
+<text x="457" y="156" font-size="13" font-weight="600" fill="#2B2727">版次ID</text>
+<line x1="415" y1="163" x2="665" y2="163" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="429" y="179" font-size="13" fill="#2B2727">巡檢日期 · 稽核員</text>
+<line x1="415" y1="186" x2="665" y2="186" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="429" y="202" font-size="13" fill="#2B2727">總分 · 等級</text>
+<line x1="415" y1="209" x2="665" y2="209" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="429" y="225" font-size="13" fill="#2B2727">緯度 · 經度 · 定位驗證</text>
+<line x1="415" y1="232" x2="665" y2="232" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="429" y="248" font-size="13" fill="#2B2727">PDF URL · 提交時間</text>
+<line x1="415" y1="255" x2="665" y2="255" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="429" y="271" font-size="12" font-style="italic" fill="#756969">＋AI 主分類/嚴重度/建議（5 欄）</text>
+<line x1="415" y1="278" x2="665" y2="278" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="429" y="294" font-size="12" font-style="italic" fill="#756969">共 21 欄（A–U）</text>
+<rect x="48" y="392" width="250" height="164" rx="9" fill="#FFFFFF" stroke="#9D8E8E" stroke-width="1.2"/>
+<path d="M48,406 q0,-9 9,-9 h232 q9,0 9,9 v26 h-250 z" fill="#514545"/>
+<text x="62" y="413" font-size="14.5" font-weight="800" fill="#fff">缺失統計</text>
+<text x="286" y="413" font-size="11" font-family="JetBrains Mono, monospace" fill="#D9C9C9" text-anchor="end">DefectStat</text>
+<rect x="58" y="436" width="24" height="14" rx="7" fill="#FFFFFF" stroke="#9D8E8E" stroke-width="1"/>
+<text x="70" y="448" font-size="10" font-weight="700" fill="#9D8E8E" text-anchor="middle">FK</text>
+<text x="90" y="448" font-size="13" font-weight="600" fill="#2B2727">回應ID</text>
+<line x1="48" y1="455" x2="298" y2="455" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="62" y="471" font-size="13" fill="#2B2727">項目編號 · 大類 · 類別</text>
+<line x1="48" y1="478" x2="298" y2="478" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="62" y="494" font-size="13" fill="#2B2727">等級 · 扣分</text>
+<line x1="48" y1="501" x2="298" y2="501" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="62" y="517" font-size="13" fill="#2B2727">原因編號 · 原因說明</text>
+<line x1="48" y1="524" x2="298" y2="524" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="62" y="540" font-size="12" font-style="italic" fill="#756969">共 15 欄</text>
+<rect x="415" y="392" width="250" height="164" rx="9" fill="#FFFFFF" stroke="#9D8E8E" stroke-width="1.2"/>
+<path d="M415,406 q0,-9 9,-9 h232 q9,0 9,9 v26 h-250 z" fill="#514545"/>
+<text x="429" y="413" font-size="14.5" font-weight="800" fill="#fff">AI缺失分析</text>
+<text x="653" y="413" font-size="11" font-family="JetBrains Mono, monospace" fill="#D9C9C9" text-anchor="end">AIDefect</text>
+<rect x="425" y="436" width="24" height="14" rx="7" fill="#FFFFFF" stroke="#9D8E8E" stroke-width="1"/>
+<text x="437" y="448" font-size="10" font-weight="700" fill="#9D8E8E" text-anchor="middle">FK</text>
+<text x="457" y="448" font-size="13" font-weight="600" fill="#2B2727">回應ID ＋ 項次</text>
+<line x1="415" y1="455" x2="665" y2="455" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="429" y="471" font-size="13" fill="#2B2727">AI 分類 · 最高嚴重度</text>
+<line x1="415" y1="478" x2="665" y2="478" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="429" y="494" font-size="13" fill="#2B2727">AI 改善建議</text>
+<line x1="415" y1="501" x2="665" y2="501" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="429" y="517" font-size="13" fill="#2B2727">品牌 · 地區</text>
+<line x1="415" y1="524" x2="665" y2="524" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="429" y="540" font-size="12" font-style="italic" fill="#756969">僅 ★/▲ 缺失才建立</text>
+<rect x="782" y="229" width="250" height="141" rx="9" fill="#FFFFFF" stroke="#9D8E8E" stroke-width="1.2"/>
+<path d="M782,243 q0,-9 9,-9 h232 q9,0 9,9 v26 h-250 z" fill="#514545"/>
+<text x="796" y="250" font-size="14.5" font-weight="800" fill="#fff">月度關鍵字</text>
+<text x="1020" y="250" font-size="11" font-family="JetBrains Mono, monospace" fill="#D9C9C9" text-anchor="end">MonthlyKeyword</text>
+<rect x="792" y="273" width="24" height="14" rx="7" fill="#514545"/>
+<text x="804" y="285" font-size="10" font-weight="700" fill="#fff" text-anchor="middle">PK</text>
+<text x="824" y="285" font-size="13" font-weight="700" fill="#514545">月份</text>
+<line x1="782" y1="292" x2="1032" y2="292" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="796" y="308" font-size="13" fill="#2B2727">關鍵字 · 次數</text>
+<line x1="782" y1="315" x2="1032" y2="315" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="796" y="331" font-size="13" fill="#2B2727">平均嚴重度 · 處理時間</text>
+<line x1="782" y1="338" x2="1032" y2="338" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="796" y="354" font-size="12" font-style="italic" fill="#756969">由 AI缺失分析聚合</text>
+<rect x="782" y="383" width="250" height="141" rx="9" fill="#FFFFFF" stroke="#9D8E8E" stroke-width="1.2"/>
+<path d="M782,397 q0,-9 9,-9 h232 q9,0 9,9 v26 h-250 z" fill="#514545"/>
+<text x="796" y="404" font-size="14.5" font-weight="800" fill="#fff">郵件處理記錄</text>
+<text x="1020" y="404" font-size="11" font-family="JetBrains Mono, monospace" fill="#D9C9C9" text-anchor="end">ProcessedLog</text>
+<rect x="792" y="427" width="24" height="14" rx="7" fill="#514545"/>
+<text x="804" y="439" font-size="10" font-weight="700" fill="#fff" text-anchor="middle">PK</text>
+<text x="824" y="439" font-size="13" font-weight="700" fill="#514545">郵件ID</text>
+<line x1="782" y1="446" x2="1032" y2="446" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="796" y="462" font-size="13" fill="#2B2727">主旨</text>
+<line x1="782" y1="469" x2="1032" y2="469" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="796" y="485" font-size="13" fill="#2B2727">收信時間 · 處理時間</text>
+<line x1="782" y1="492" x2="1032" y2="492" stroke="#C9B8B8" stroke-width="0.5" stroke-opacity="0.5"/>
+<text x="796" y="508" font-size="12" font-style="italic" fill="#756969">去重日誌 · 最多 100 筆</text>
+<rect x="282" y="144" width="148" height="17" rx="8.5" fill="#FAF7F5" stroke="#C9B8B8" stroke-width="0.7"/>
+<text x="356" y="156" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#514545" text-anchor="middle">1 — N（版次ID）</text>
+<rect x="662" y="150" width="124" height="17" rx="8.5" fill="#FAF7F5" stroke="#C9B8B8" stroke-width="0.7"/>
+<text x="724" y="162" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#514545" text-anchor="middle">1 — N（門市）</text>
+<rect x="272" y="328" width="148" height="17" rx="8.5" fill="#FAF7F5" stroke="#C9B8B8" stroke-width="0.7"/>
+<text x="346" y="340" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#514545" text-anchor="middle">1 — N（回應ID）</text>
+<rect x="276" y="465" width="160" height="17" rx="8.5" fill="#FAF7F5" stroke="#C9B8B8" stroke-width="0.7"/>
+<text x="356" y="477" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#514545" text-anchor="middle">1 — 0..1（項次）</text>
+<rect x="662" y="378" width="124" height="17" rx="8.5" fill="#FAF7F5" stroke="#C9B8B8" stroke-width="0.7"/>
+<text x="724" y="390" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#514545" text-anchor="middle">N — 1（聚合）</text>
+</svg>`,
+              legend: [
+                { k: "pk",    t: "主鍵" },
+                { k: "fk",    t: "外鍵" },
+                { k: "solid", t: "一對多關聯" }
+              ]
+            }
+          ]
+        },
+        {
+          id: "dataflow", nav: "資料流", eyebrow: "Act 02 — System Design", title: "資料流",
+          lead: "系統的運行行為可歸納為四條主要資料流。以下步驟對應實際的函式呼叫順序（saveResponse、generateReport、importVersionFromExcel 與 Dashboard 唯讀查詢）。",
+          body: [
+            { type: "flow", flows: [
+              { name: "巡檢送出", tag: "saveResponse",
+                steps: [
+                  { actor: "稽核員", act: "送出巡檢：缺失、照片、GPS、簽名" },
+                  { actor: "proxyToGAS.jsp", act: "驗身、注入 empId/dept、簽 <strong>HMAC</strong> 後轉發 GAS" },
+                  { actor: "GAS.saveResponse", act: "寫「巡檢回應」21 欄；簽名存 Drive" },
+                  { actor: "_appendSubDefectStats", act: "缺失攤平寫「缺失統計」15 欄" },
+                  { actor: "gemini_helper", act: "<strong>★/▲ 缺失</strong>送 Gemini 取分類／嚴重度／建議" },
+                  { actor: "GAS", act: "回填「AI缺失分析」＋回應 AI 5 欄；<strong>缺失 ≥ 4 寄信</strong>通知主管" }
+                ]},
+              { name: "報告產生", tag: "generateReport",
+                steps: [
+                  { actor: "前端 / 自動", act: "請求產生 PDF 報告" },
+                  { actor: "GAS.generateReport", act: "以 <code>DocumentApp</code> 組出報告內容" },
+                  { actor: "GAS", act: "存入 Drive 月份資料夾，回寫 PDF URL 至回應" },
+                  { actor: "GAS", act: "（可選）Email / Webhook 通知" }
+                ]},
+              { name: "版次匯入", tag: "importVersionFromExcel",
+                steps: [
+                  { actor: "管理員", act: "於 BPM 上傳 Excel 評核範本" },
+                  { actor: "normalizeExcel.jsp", act: "攤平合併儲存格、自動補項次 → <code>__flat.xlsx</code>" },
+                  { actor: "validateExcel.jsp", act: "送出前欄位檢核" },
+                  { actor: "GAS → importExcel.js", act: "Drive convert 後寫入「巡檢版次」" }
+                ]},
+              { name: "BI 查詢", tag: "Dashboard",
+                steps: [
+                  { actor: "管理員", act: "開啟 Dashboard 儀表板" },
+                  { actor: "proxyToGAS.jsp", act: "唯讀 actions 轉發 GAS" },
+                  { actor: "GAS", act: "查 <strong>Cache</strong>（命中即回）；未命中讀 Sheets 後寫 Cache" },
+                  { actor: "前端", act: "Leaflet 地圖 ＋ Chart.js 雷達／泡泡圖渲染" }
+                ]},
+              { name: "門市座標每日匯入", tag: "update_StoreLocation.js",
+                steps: [
+                  { actor: "時間觸發器", act: "每日 05:30 觸發 <code>autoImportStoreCoordinates</code>" },
+                  { actor: "GmailApp", act: "搜尋當日「<strong>YYYYMMDD_門市座標</strong>」郵件附件（退回近 7 天）" },
+                  { actor: "Advanced Drive", act: "Excel 轉暫存 Sheet 讀值後刪除暫存" },
+                  { actor: "mapRows_", act: "對應 10 欄，過濾「<strong>停業／關閉</strong>」門市" },
+                  { actor: "writeToTargetSheet_", act: "清空後<strong>整批覆寫</strong>「門市座標」；寫「郵件處理記錄」去重" }
+                ]}
+            ]}
+          ]
+        }
+      ]
+    },
+    {
+      id: "act-03", no: "Act 03", label: "Technical Depth",
+      question: "實際怎麼實作？", audience: "工程師",
+      sections: [
+        {
+          id: "api", nav: "API 邊界契約", eyebrow: "Act 03 — Technical Depth", title: "API 邊界契約",
+          lead: "前端與後端之間只有一個入口。所有請求走 proxyToGAS.jsp 轉發至 GAS 的 doPost，以單一 action 參數決定行為，回應統一為 JSON。",
+          body: [
+            { type: "prose", paras: [
+              "請求格式為 <strong>{ action, ...payload, token }</strong>：action 指定要執行的操作、payload 帶業務參數、token 為 proxy 簽發的 HMAC。GAS 端 <code>doPost</code> 以 switch 分派到 18 個處理函式，全部經 <code>makeJsonResponse()</code> 回傳統一結構。"
+            ]},
+            { type: "table",
+              caption: "API 邊界 · 18 Actions（依領域分群）",
+              cols: ["Action", "群組", "用途", "快取"],
+              rows: [
+                ["getSystemStatus", "系統與快取", "系統健康狀態", "—"],
+                ["getQuotaStatus", "系統與快取", "AI 每日配額用量", "—"],
+                ["clearCache", "系統與快取", "清空指定快取", "寫"],
+                ["getVersionList", "版次", "取版次清單", "讀"],
+                ["getChecklistByVersion", "版次", "取某版次題目 JSON", "讀"],
+                ["createVersion", "版次", "建立新版次", "—"],
+                ["importVersionFromExcel", "版次", "由 Excel 匯入版次", "—"],
+                ["getStoreList", "巡檢作業", "取門市清單與座標", "讀"],
+                ["saveResponse", "巡檢作業", "寫入巡檢回應＋缺失", "失效"],
+                ["uploadPhoto", "巡檢作業", "上傳缺失照片至 Drive", "—"],
+                ["generateReport", "巡檢作業", "產生 PDF 報告", "—"],
+                ["regenerateReport", "巡檢作業", "重產 PDF 報告", "—"],
+                ["getResponsesAll", "查詢與 BI", "查全部巡檢回應", "讀"],
+                ["getDefectsAll", "查詢與 BI", "查全部缺失", "讀"],
+                ["getMonthlyKeywords", "查詢與 BI", "月度關鍵字聚合", "讀"],
+                ["getAIRadarData", "查詢與 BI", "品牌×分類雷達資料", "讀"],
+                ["getAIDefectAnalysis", "查詢與 BI", "AI 缺失分析明細", "讀"],
+                ["getStorePdfLinks", "查詢與 BI", "門市 PDF 連結", "讀"]
+              ]
+            },
+            { type: "table",
+              caption: "Function Inventory · 後端 7 檔 153 函式（實測 grep function）",
+              cols: ["模組", "函式數", "代表函式", "標籤"],
+              rows: [
+                ["GAS.js", "63", "doPost · saveResponse · generateReport · _validateToken", "主控制器"],
+                ["gemini_helper.js", "42", "callGemini · _classifyDefect · _aiCacheGet", "AI"],
+                ["importExcel.js", "15", "importVersionFromExcel · _convertXlsx", "匯入"],
+                ["maintenance.js", "8", "cleanupScriptProperties · setupWeeklyCleanupTrigger", "維運"],
+                ["ai_batch.js", "6", "aiWeeklyBatch · aiMonthlyBatch · _aiProcessOne", "批次"],
+                ["cleanupNow.js", "4", "手動清理工具", "維運"],
+                ["update_StoreLocation.js", "15", "autoImportStoreCoordinates · setupScheduleTrigger", "匯入 · 排程"],
+                ["index.html（前端）", "≈86", "Vue methods（_gasCallRaw 等，概數）", "前端"]
+              ]
+            }
+          ]
+        },
+        {
+          id: "security", nav: "安全與認證", eyebrow: "Act 03 — Technical Depth", title: "安全與認證模型",
+          lead: "系統採雙層信任：企業身份由 BPM 提供，後端信任由 HMAC 建立。前端全程不接觸金鑰。",
+          body: [
+            { type: "prose", paras: [
+              "第一層——<strong>身份</strong>：前端帶著 BPM 的 JSESSIONID 呼叫 proxyToGAS.jsp，proxy 從 Session 取出 empId 與 dept，確認「你是誰」。",
+              "第二層——<strong>信任</strong>：proxy 用只有伺服器持有的 secret 簽出 HMAC token 再轉發 GAS，GAS 驗證通過才執行，確認「這個請求可信」。"
+            ]},
+            { type: "code", cap: "Token 演算法（proxyToGAS.jsp 簽發 · GAS._validateToken 驗證）",
+              code: "<span class=\"c\">// 10 分鐘為一個時窗</span>\nwindow  = floor(Date.now() / 1000 / 600)\nmessage = SECRET + \":\" + window\nsig     = base64url( HMAC_SHA256(message, SECRET) )\ntoken   = sig + \".\" + window\n\n<span class=\"c\">// GAS 端驗證：允許 ±1 個時窗，容忍時鐘偏移</span>\n<span class=\"k\">accept</span> if window in { now-1, now, now+1 } and sig 相符" },
+            { type: "prose", paras: [
+              "<strong>授權（RBAC）</strong>：proxyToGAS.jsp 依 dept 比對 <code>ACTION_PERMISSIONS</code> 白名單決定可否執行該 action，並在伺服器端判定巡檢型別（fs / bd）——前端無法覆蓋。"
+            ]},
+            { type: "cards", cols: 3, items: [
+              { no: "風險", title: "Secret 硬編於原始碼",
+                text: "<span class='risk'>GAS_SECRET 與 GAS_URL 直接寫在 proxyToGAS.jsp 原始碼中</span>，建議改由環境設定或金鑰服務管理。" },
+              { no: "風險", title: "無並發寫入保護",
+                text: "<span class='risk'>saveResponse 未使用 LockService</span>，高並發下可能發生寫入競態。" },
+              { no: "待確認", title: "±1 window 重放窗",
+                text: "接受前後各一時窗，代表 token 最長約 <strong>30 分鐘</strong>內可重放，需評估是否可接受。" }
+            ]}
+          ]
+        },
+        {
+          id: "rules", nav: "業務規則", eyebrow: "Act 03 — Technical Depth", title: "業務規則",
+          lead: "巡檢的計分、分級與 AI 分析都由後端規則決定，確保跨門市一致。以下規則取自 GAS 實際程式。",
+          body: [
+            { type: "cards", cols: 3, items: [
+              { no: "★", title: "重大缺失", text: "食安重大風險；<strong>累計 ≥ 4 項則不予考核</strong>。" },
+              { no: "▲", title: "主要缺失", text: "每項 <strong>扣 3 分</strong>。" },
+              { no: "□", title: "一般缺失", text: "每項 <strong>扣 1 分</strong>；不送 AI 分析。" }
+            ]},
+            { type: "table",
+              caption: "評核等級（食安 FS）",
+              cols: ["等級", "條件", "說明"],
+              rows: [
+                ["A+", "總扣分 ≤ 10", "優"],
+                ["A", "11 – 24", "良"],
+                ["B", "≥ 25", "普"],
+                ["不予考核", "★ 重大缺失 ≥ 4 項", "當次不計等級"]
+              ]
+            },
+            { type: "prose", paras: [
+              "<strong>品牌評比 BD</strong> 走 <code>isBd</code> 分支，採不同級距與呈現（完整規則標「待確認」）。"
+            ]},
+            { type: "table",
+              caption: "AI 嚴重度（severity 1–5）",
+              cols: ["severity", "意義"],
+              rows: [
+                ["5", "重大食安風險"],
+                ["4", "主要缺失"],
+                ["3", "一般"],
+                ["2", "提醒"],
+                ["1", "紀錄"]
+              ]
+            },
+            { type: "prose", paras: [
+              "<strong>AI 分析規則</strong>：僅 ★/▲ 缺失送 Gemini，□ 一般缺失略過；當日額度用完自動改人工分類；AI 回傳的 category 須落在白名單；以 <code>回應ID | 項次</code> 去重，避免重複分析。"
+            ]},
+            { type: "contrast",
+              before: { label: "食安 FS", items: [
+                "版次表 5 欄",
+                "等級 A+ / A / B / 不予考核",
+                "SPREADSHEET_ID"
+              ]},
+              after: { label: "品牌評比 BD", items: [
+                "版次表 7 欄（含品牌代碼／名稱）",
+                "級距不同（待確認）",
+                "SPREADSHEET_ID_BD"
+              ]}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      id: "act-04", no: "Act 04", label: "Architecture Assessment",
+      question: "做了什麼、發現什麼、會怎麼改善？", audience: "Portfolio 評審",
+      sections: [
+        { id: "gaps", nav: "落差分析", eyebrow: "Act 04 — Architecture Assessment", title: "落差分析（Gap Log）",
+          lead: "這一段回答 Portfolio 評審最在意的問題：你是否真的讀懂了這個系統。以下缺口都來自實際程式碼比對——文件沒寫、但程式裡確實存在的取捨與風險，並附上影響評級與改善方向。",
+          body: [
+            { type: "prose", paras: [
+              "評級標準：<strong>高</strong>＝影響安全或資料完整性、應優先處理；<strong>中</strong>＝特定情境下的風險、可排程改善；<strong>低</strong>＝文件或可維護性議題。共 8 項——<strong>2 高 · 3 中 · 3 低</strong>。"
+            ]},
+            { type: "catalog", items: [
+              { no: "G1", name: "Secret 硬編於原始碼", risk: "high", riskLabel: "高",
+                role: "GAS_SECRET 與 GAS_URL 直接寫在 proxyToGAS.jsp 原始碼中。",
+                meta: [{ k: "影響", v: "原始碼外洩即等同金鑰外洩，且輪替困難。" }, { k: "建議", v: "移至伺服器環境變數或金鑰服務，並加輪替機制。" }] },
+              { no: "G2", name: "無並發寫入保護", risk: "high", riskLabel: "高",
+                role: "saveResponse 直接 appendRow，全專案未使用 LockService。",
+                meta: [{ k: "影響", v: "多稽核員同時送出時可能寫入競態或序號碰撞。" }, { k: "建議", v: "對寫入區段加 LockService，或改用具原子性的寫入策略。" }] },
+              { no: "G3", name: "Token 重放窗", risk: "med", riskLabel: "中",
+                role: "HMAC 接受 ±1 時窗（600s），最長約 30 分鐘內同一 token 可重放。",
+                meta: [{ k: "影響", v: "token 若被側錄，短時間內可重放請求。" }, { k: "建議", v: "縮短時窗，或加入一次性 nonce／請求指紋。" }] },
+              { no: "G4", name: "座標整批覆寫無防呆", risk: "med", riskLabel: "中",
+                role: "update_StoreLocation 每日 clearContents 後整批覆寫，僅過濾停業／關閉。",
+                meta: [{ k: "影響", v: "來源 Excel 異常（缺欄、空檔）可能清空或污染門市主檔。" }, { k: "建議", v: "覆寫前快照備份、筆數／欄位健全性檢查，異常即中止並通知。" }] },
+              { no: "G5", name: "AI 配額脆弱", risk: "med", riskLabel: "中",
+                role: "Gemini free tier 5 RPM／20 RPD，日上限 18，用完改人工。",
+                meta: [{ k: "影響", v: "缺失量大時當日 AI 分析不完整，需人工補。" }, { k: "建議", v: "評估付費層或批次分攤；規則分類已先擋一部分，屬可控。" }] },
+              { no: "G6", name: "BD 評分規則未明確", risk: "low", riskLabel: "低",
+                role: "評分／等級走 isBd 分支，BD 完整級距在程式中不明確。",
+                meta: [{ k: "影響", v: "文件與實作對不齊，維護者易誤解。" }, { k: "建議", v: "補齊 BD 級距定義並與 FS 對照文件化。" }] },
+              { no: "G7", name: "認證相依不可追溯", risk: "low", riskLabel: "低",
+                role: "getUserInfo.jsp 由前端呼叫但不在 repo（屬 BPM 平台）。",
+                meta: [{ k: "影響", v: "認證關鍵環節無法在本專案審查／版控。" }, { k: "建議", v: "於文件標註契約與相依，或納入版控／介面測試。" }] },
+              { no: "G8", name: "監控與告警分散", risk: "low", riskLabel: "低",
+                role: "已有 PDF_ERROR_LOG／PERF_LOG 分頁，但無統一告警。",
+                meta: [{ k: "影響", v: "錯誤需人工翻表才發現。" }, { k: "建議", v: "對關鍵失敗（PDF、AI、匯入）加即時通知彙整。" }] }
+            ]},
+            { type: "pull",
+              text: "這份清單不是為了否定系統，而是證明它經得起審視：在零額外基礎設施、既有企業框架的限制下，eCheck 已能穩定運作；上述缺口多屬「已知取捨」而非「未知風險」——把它們攤開、評級、給出方向，正是把一次務實的工程實作，轉化為可被信任的架構決策。" }
+          ]
+        },
+        {
+          id: "recommendations", nav: "改善建議", eyebrow: "Act 04 — Architecture Assessment",
+          title: "改善建議（按優先順序）",
+          lead: "基於 8 項缺口分析，以下是未來 6–12 個月內的建議改善方向，依風險等級與實施成本排列。",
+          body: [
+            { type: "catalog", items: [
+              { no: "P1", name: "機密管理：提升 Secret 保護等級", risk: "high", riskLabel: "高優先",
+                role: "將 GAS_SECRET、GAS_URL 從原始碼遷出，改用 Secret Manager 或環境變數。",
+                meta: [{ k: "工作量", v: "2–3 天（含測試）" }, { k: "收益", v: "完全封閉機密向量，符合安全稽核要求" }] },
+              { no: "P2", name: "並發保護：GAS 加鎖機制", risk: "high", riskLabel: "高優先",
+                role: "在 saveResponse 與缺失彙總處增加 LockService 或樂觀鎖，防止並發寫入衝突。",
+                meta: [{ k: "工作量", v: "3–5 天（含邊界條件測試）" }, { k: "收益", v: "保證資料一致性，高於目前的『無保護』狀態" }] },
+              { no: "P3", name: "座標覆寫防呆：快照 + 檢核", risk: "med", riskLabel: "中優先",
+                role: "update_StoreLocation 每日執行前備份當日快照，新舊座標筆數／欄位檢核，異常中止並通知。",
+                meta: [{ k: "工作量", v: "4–6 天" }, { k: "收益", v: "降低資料污染風險到『可接受』" }] },
+              { no: "P4", name: "AI 配額備用方案：付費層過渡", risk: "med", riskLabel: "中優先",
+                role: "評估 Gemini 付費層或分批調度；保留人工分類流程作降級方案。",
+                meta: [{ k: "工作量", v: "探索 1–2 天，實施 3–5 天" }, { k: "成本", v: "月費 ~$20–50（付費 API）" }, { k: "收益", v: "消除日限制風險" }] },
+              { no: "P5", name: "BD 評分規則文件化：等級對照表", risk: "low", riskLabel: "低優先",
+                role: "補齊 BD 級距定義（對標 FS），發行評分手冊供稽核員參考。",
+                meta: [{ k: "工作量", v: "1–2 天（訪談 + 編寫）" }, { k: "收益", v: "提升可維護性與審計清晰度" }] },
+              { no: "P6", name: "認證介面契約：文件 + 測試", risk: "low", riskLabel: "低優先",
+                role: "明文化 getUserInfo.jsp 與 BPM 的契約，納入 E2E 測試或整合測試。",
+                meta: [{ k: "工作量", v: "2–3 天" }, { k: "收益", v: "降低相依認知風險" }] },
+              { no: "P7", name: "統一告警平台：錯誤聚合", risk: "low", riskLabel: "低優先",
+                role: "整合 PDF_ERROR_LOG、PERF_LOG 至單一告警面板（Slack / Email）。",
+                meta: [{ k: "工作量", v: "3–4 天（含通知整合）" }, { k: "收益", v: "運維響應速度從『手動查表』提升至『即時推送』" }] }
+            ]}
+          ]
+        },
+        {
+          id: "roadmap", nav: "技術藍圖", eyebrow: "Act 04 — Architecture Assessment",
+          title: "12–18 個月技術藍圖",
+          lead: "超越缺口修補，以下是 eCheck 從『務實 MVP』進階到『企業級方案』的演進方向。",
+          body: [
+            { type: "prose", paras: [
+              "<strong>第 1 階段（即刻～3 個月）：安全加固</strong> — 機密管理、並發保護、快照防呆為主軸，確保目前高風險項都有應對。同時補齊文件（BD 規則、認證契約）與告警系統。成果：風險等級從『中等』降至『低』。"
+            ]},
+            { type: "prose", paras: [
+              "<strong>第 2 階段（3–6 個月）：離線擴展</strong> — 強化 localStorage 與佇列機制，支援更長的離線時窗（目前隱含上限）；優化圖片壓縮避免儲存爆炸；離線衝突解決策略（同一門市多人填答）。收益：偏遠地區與巡檢高峰期的體驗大幅改善。"
+            ]},
+            { type: "prose", paras: [
+              "<strong>第 3 階段（6–9 個月）：多語言與國際化</strong> — 食安術語本地化、UI 多語言切換、報表多幣別支援（若有國際展店計畫）。此時系統架構已穩定，適合擴展到新市場。"
+            ]},
+            { type: "prose", paras: [
+              "<strong>第 4 階段（9–18 個月）：第三方整合 & 智能升級</strong> — 與供應商系統對接（食材溯源、廠商評分）；AI 模型精調（基於已收集的 12+ 個月用戶數據）；行動 App 原生化（取代 BPM iframe）；OKR 看板與預測分析（缺失趨勢、高風險門市預警）。此時 eCheck 從『巡檢工具』晉級為『品質決策支援系統』。"
+            ]},
+            { type: "pull",
+              text: "整個藍圖核心哲學不變：『在既有資源與約束內，逐步淬煉；不求一步到位，但每步都數據驅動與用戶驗證』。" }
+          ]
+        }
+      ]
+    }
+  ],
+
+  footer: {
+    copy: "爭鮮 eCheck · Architecture Case Study · v4 · 2026",
+    tags: ["食安 FS", "品牌評比 BD", "Gemini AI", "Google Apps Script"]
+  }
+};
+
+/* ═══════════════════════════════════════════
+   RENDER
+   ─────────────────────────────────────────── */
+function flatSections(data) {
+  return data.acts.flatMap(a => a.sections);
+}
+
+function renderMeta(data) {
+  document.getElementById('doc-title').textContent = data.meta.docTitle;
+  document.getElementById('brand-name').textContent = data.meta.brand;
+  document.getElementById('brand-sub').textContent  = data.meta.sub;
+}
+
+function renderToc(data) {
+  const toc = document.getElementById('toc');
+  toc.innerHTML = data.acts.map(act => `
+    <div class="toc-group">
+      <div class="toc-group-label">${act.no}</div>
+      ${act.sections.map(s => `<a class="toc-link" href="#${s.id}" data-target="${s.id}">${s.nav}</a>`).join('')}
+    </div>
+  `).join('');
+}
+
+function renderHero(data) {
+  const h = data.hero;
+  document.getElementById('hero').innerHTML = `
+    <div class="eyebrow">${h.eyebrow}</div>
+    <h1>${h.title}</h1>
+    <p class="hero-lead">${h.lead}</p>
+    <div class="hero-meta">
+      ${h.tags.map(t => `<span class="hero-tag">${t}</span>`).join('')}
+    </div>
+  `;
+}
+
+/* 通用內容區塊組裝 — 各 Section 的 body 由 blocks 陣列驅動 */
+function renderBlocks(blocks) {
+  if (!blocks || !blocks.length) return '';
+  return blocks.map(b => {
+    switch (b.type) {
+
+      case 'prose':
+        return `<div class="prose">${b.paras.map(p => `<p>${p}</p>`).join('')}</div>`;
+
+      case 'contrast':
+        return `<div class="contrast">
+          <div class="contrast-col">
+            <div class="contrast-label">${b.before.label}</div>
+            ${b.before.items.map(i => `<div class="contrast-item">${i}</div>`).join('')}
+          </div>
+          <div class="contrast-col is-after">
+            <div class="contrast-label">${b.after.label}</div>
+            ${b.after.items.map(i => `<div class="contrast-item">${i}</div>`).join('')}
+          </div>
+        </div>`;
+
+      case 'cards':
+        return `<div class="cards cols-${b.cols || 3}">
+          ${b.items.map(c => `
+            <div class="card">
+              ${c.no ? `<div class="card-no">${c.no}</div>` : ''}
+              <div class="card-title">${c.title}</div>
+              <div class="card-text">${c.text}</div>
+            </div>`).join('')}
+        </div>`;
+
+      case 'pull':
+        return `<div class="pull">${b.text}</div>`;
+
+      case 'code':
+        return `<div class="codeblock">${b.cap ? `<div class="codeblock-cap">${b.cap}</div>` : ''}<pre><code>${b.code}</code></pre></div>`;
+
+      case 'svg':
+        return `<div class="diagram">${b.svg}${b.legend
+          ? `<div class="diagram-legend">${b.legend.map(l => `<span class="lg-${l.k}">${l.t}</span>`).join('')}</div>`
+          : ''}</div>`;
+
+      case 'catalog':
+        return `<div class="catalog">${b.items.map(c => `
+          <div class="cat-card">
+            <div class="cat-head">
+              <span class="cat-no">${c.no}</span>
+              <span class="cat-risk ${c.risk}">${c.riskLabel}</span>
+            </div>
+            <div class="cat-name">${c.name}</div>
+            <div class="cat-role">${c.role}</div>
+            <div class="cat-meta">
+              ${c.meta.map(m => `<div class="cat-row"><span class="cat-key">${m.k}</span><span class="cat-val">${m.v}</span></div>`).join('')}
+            </div>
+          </div>`).join('')}</div>`;
+
+      case 'flow':
+        return `<div class="flowset">${b.flows.map(f => `
+          <div class="flow">
+            <div class="flow-head"><span class="flow-name">${f.name}</span>${f.tag ? `<span class="flow-tag">${f.tag}</span>` : ''}</div>
+            <div class="flow-steps">${f.steps.map((s, i) => `
+              <div class="flow-step">
+                <span class="flow-n">${i + 1}</span>
+                <span class="flow-actor">${s.actor}</span>
+                <span class="flow-act">${s.act}</span>
+              </div>`).join('')}</div>
+          </div>`).join('')}</div>`;
+
+      case 'table':
+        return `<div class="tbl-wrap"><table class="spec-table">
+          ${b.caption ? `<caption>${b.caption}</caption>` : ''}
+          <thead><tr>${b.cols.map(c => `<th>${c}</th>`).join('')}</tr></thead>
+          <tbody>${b.rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody>
+        </table></div>`;
+
+      default:
+        return '';
+    }
+  }).join('');
+}
+
+/* 建立每個 section 的殼、標題與 body（body 由 blocks 驅動） */
+function renderSections(data) {
+  const wrap = document.getElementById('sections');
+  wrap.innerHTML = flatSections(data).map(s => `
+    <section class="section" id="${s.id}">
+      <div class="section-head">
+        <div class="eyebrow">${s.eyebrow}</div>
+        <h2>${s.title}</h2>
+        ${s.lead ? `<p class="section-lead">${s.lead}</p>` : ''}
+      </div>
+      <div class="section-body" id="body-${s.id}">${renderBlocks(s.body)}</div>
+    </section>
+  `).join('');
+}
+
+function renderFooter(data) {
+  const f = data.footer;
+  document.getElementById('footer').innerHTML = `
+    <span class="footer-copy">${f.copy}</span>
+    <div class="footer-tags">
+      ${f.tags.map(t => `<span class="footer-tag">${t}</span>`).join('')}
+    </div>
+  `;
+}
+
+/* Scrollspy — 高亮當前 section */
+function initScrollspy() {
+  const links = [...document.querySelectorAll('.toc-link')];
+  const map = new Map(links.map(l => [l.dataset.target, l]));
+  const obs = new IntersectionObserver((entries) => {
+    entries.forEach(e => {
+      if (e.isIntersecting) {
+        links.forEach(l => l.classList.remove('is-active'));
+        map.get(e.target.id)?.classList.add('is-active');
+      }
+    });
+  }, { rootMargin: '-20% 0px -70% 0px', threshold: 0 });
+  document.querySelectorAll('.section').forEach(s => obs.observe(s));
+}
+
+function render(data) {
+  renderMeta(data);
+  renderToc(data);
+  renderHero(data);
+  renderSections(data);
+  renderFooter(data);
+  initScrollspy();
+}
+
+document.addEventListener('DOMContentLoaded', () => render(DATA));
+</script>
+
+</body>
+</html>
